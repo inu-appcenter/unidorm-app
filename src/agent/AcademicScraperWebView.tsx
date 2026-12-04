@@ -2,22 +2,27 @@ import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes';
+import {
+  buildWebViewErpQueryScript,
+  buildWebViewLoginScript,
+  buildWebViewPortalReadyScript,
+  ERP_SSO_URL,
+  isAllowedScraperUrl,
+  isHttpsErpDocument,
+  isPortalLoginAlertMessage,
+  isPortalLoginUrl,
+  isPortalReadyUrl,
+  PORTAL_LOGIN_URL,
+  SCRAPE_TIMEOUT_MS,
+  SESSION_CAPTURE_SCRIPT,
+  type ErpActionOptions,
+} from '@inu-appcenter/inu-action-core';
 import { PortalCredentials } from './secureStore';
 
-const PORTAL_LOGIN_URL = 'https://portal.inu.ac.kr:444/enview/user/login.face';
-const ERP_SSO_URL = 'http://erp.inu.ac.kr:8881/com/SsoCtr/initPageWork.do?loginGbn=sso';
-const SCRAPE_TIMEOUT_MS = 35000;
+export type { ErpActionOptions };
+
 const MIN_SCRAPER_VIEW_SIZE = 1;
 
-/**
- * 스크레이퍼 웹뷰가 접근 가능한 대학교 공식 호스트 화이트리스트.
- * 포트 444, 7780, 8881, 8443 등 SSO 리다이렉트 체인 상의 모든 포트를 정상 수용하면서
- * 외부 악성 피싱/오픈리다이렉트 도메인 이탈을 차단합니다.
- */
-const ALLOWED_SCRAPER_HOSTS = new Set([
-  'portal.inu.ac.kr',
-  'erp.inu.ac.kr',
-]);
 /**
  * The idle (nothing-to-scrape) source.
  *
@@ -30,34 +35,6 @@ const ALLOWED_SCRAPER_HOSTS = new Set([
  * `about:blank` as the base URL), and leaves the WebView just as blank.
  */
 const IDLE_SOURCE = { html: '' } as const;
-const SESSION_CAPTURE = `
-  (function() {
-    window.__erpMetadata = {};
-    var send = XMLHttpRequest.prototype.send;
-    XMLHttpRequest.prototype.send = function(body) {
-      if (typeof body === 'string' && body.indexOf('WMONID=') >= 0) {
-        body.split('Dataset:')[0].split(String.fromCharCode(30)).forEach(function(part) {
-          var i = part.indexOf('=');
-          if (i > 0) window.__erpMetadata[part.slice(0,i)] = part.slice(i+1);
-        });
-      }
-      return send.apply(this, arguments);
-    };
-  })(); true;
-`;
-
-export interface ErpActionOptions {
-  creds: PortalCredentials;
-  actionId?: string;
-  target?: {
-    url?: string;
-    method?: string;
-    headers?: Record<string, string>;
-    params?: Record<string, string | number | boolean>;
-    bodyTemplate?: any;
-    body?: any;
-  };
-}
 
 type ScrapeResolver = {
   resolve: (data: string) => void;
@@ -96,6 +73,9 @@ export const AcademicScraperManager = {
 
   executeErpAction(options: ErpActionOptions): Promise<string> {
     const { creds, actionId } = options;
+    if (!creds) {
+      return Promise.reject(new Error('포털 로그인이 필요합니다.'));
+    }
 
     // 동일한 학번 및 액션에 대해 이미 진행 중인 Promise가 있으면 재사용
     if (activeScrapePromise && activeCreds?.studentId === creds.studentId && activeOptions?.actionId === actionId) {
@@ -157,11 +137,6 @@ export const AcademicScraperWebView: React.FC = () => {
   const credsRef = useRef<PortalCredentials | null>(null);
   const optionsRef = useRef<ErpActionOptions | null>(null);
   const stepRef = useRef<'IDLE' | 'LOGIN' | 'ERP_REDIRECT' | 'ERP_QUERY'>('IDLE');
-  // The login page is the only page the login script belongs on, but `onLoadEnd`
-  // also fires for the post-login portal main page while the step is still
-  // `LOGIN` (the step only advances on the `PORTAL_READY` message). Without
-  // this the script was injected a second time there, hunting for id/pw inputs
-  // that no longer exist.
   const loginScriptInjectedRef = useRef(false);
 
   const finishScrapeSuccess = useCallback((result: string) => {
@@ -200,15 +175,13 @@ export const AcademicScraperWebView: React.FC = () => {
     setTargetUrl(null);
   }, []);
 
-  // Register synchronously after the native tree commits, before the hosted
-  // portal can issue its first bridge request.
   useLayoutEffect(() => {
     triggerComponentScrape = (options: ErpActionOptions) => {
       credsRef.current = options.creds;
       optionsRef.current = options;
       stepRef.current = 'LOGIN';
       loginScriptInjectedRef.current = false;
-      console.log('[AcademicScraper] Starting scraper for student:', options.creds.studentId, 'action:', options.actionId || 'DEFAULT');
+      console.log('[AcademicScraper] Starting scraper for student:', options.creds?.studentId, 'action:', options.actionId || 'DEFAULT');
       setTargetUrl(PORTAL_LOGIN_URL);
     };
     resolveScraperMount?.();
@@ -238,13 +211,15 @@ export const AcademicScraperWebView: React.FC = () => {
 
       if (msg.type === 'PORTAL_READY') {
         if (stepRef.current !== 'LOGIN' || !credsRef.current) return;
-        if (typeof msg.studentId === 'string' && msg.studentId) credsRef.current = {...credsRef.current, studentId: msg.studentId};
+        if (typeof msg.studentId === 'string' && msg.studentId) {
+          credsRef.current = { ...credsRef.current, studentId: msg.studentId };
+        }
         stepRef.current = 'ERP_REDIRECT';
         setTargetUrl(ERP_SSO_URL);
       } else if (msg.type === 'ALERT') {
         const text = String(msg.message || '');
         console.warn('[AcademicScraper] Web alert detected:', text);
-        if (text.includes('비밀번호') || text.includes('아이디') || text.includes('오류') || text.includes('틀렸습니다') || text.includes('휴면')) {
+        if (isPortalLoginAlertMessage(text)) {
           finishScrapeError(new Error(text || '포털 로그인에 실패했습니다.'));
         }
       } else if (msg.type === 'ACADEMIC_RESULT') {
@@ -261,17 +236,8 @@ export const AcademicScraperWebView: React.FC = () => {
 
   const onShouldStartLoadWithRequest = useCallback((request: ShouldStartLoadRequest) => {
     const target = request?.url || '';
-    if (!target || target.startsWith('about:') || target.startsWith('data:')) {
+    if (isAllowedScraperUrl(target)) {
       return true;
-    }
-
-    try {
-      const parsed = new URL(target);
-      if (ALLOWED_SCRAPER_HOSTS.has(parsed.hostname)) {
-        return true;
-      }
-    } catch {
-      return false;
     }
 
     console.warn('[AcademicScraper] Blocked navigation to unauthorized host:', target);
@@ -283,8 +249,7 @@ export const AcademicScraperWebView: React.FC = () => {
 
     if (stepRef.current === 'LOGIN') {
       const currentUrl = syntheticEvent?.nativeEvent?.url || targetUrl || '';
-      // 포털 로그인 페이지(portal.inu.ac.kr ... login.face)일 때만 계정 입력 스크립트 실행
-      if (!currentUrl.includes('portal.inu.ac.kr') || !currentUrl.includes('login.face')) {
+      if (!isPortalLoginUrl(currentUrl)) {
         return;
       }
 
@@ -293,40 +258,7 @@ export const AcademicScraperWebView: React.FC = () => {
       const { studentId, password } = credsRef.current;
       console.log('[AcademicScraper] Injecting login script at:', currentUrl);
 
-      const loginScript = `
-        (function() {
-          window.alert = function(msg) {
-            window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'ALERT', message: msg }));
-          };
-
-          var checkLogin = function() {
-            var idInput = document.getElementById('id') || document.querySelector('input[name="userIdI"]');
-            var pwInput = document.getElementById('pw') || document.querySelector('input[name="passwordI"]');
-
-            if (idInput && pwInput) {
-              idInput.value = ${JSON.stringify(studentId)};
-              pwInput.value = ${JSON.stringify(password)};
-
-              setTimeout(function() {
-                if (typeof enviewLogin === 'function') {
-                  enviewLogin();
-                } else {
-                  var form = document.getElementById('LoginForm');
-                  if (form) form.submit();
-                }
-              }, 400);
-            }
-          };
-
-          if (document.readyState === 'complete' || document.readyState === 'interactive') {
-            checkLogin();
-          } else {
-            window.addEventListener('DOMContentLoaded', checkLogin);
-          }
-        })();
-        true;
-      `;
-      webViewRef.current?.injectJavaScript(loginScript);
+      webViewRef.current?.injectJavaScript(buildWebViewLoginScript(studentId, password));
     }
   }, [targetUrl]);
 
@@ -337,265 +269,25 @@ export const AcademicScraperWebView: React.FC = () => {
     console.log('[AcademicScraper] Nav state change:', url, 'loading:', loading);
 
     // 1단계 -> 2단계: 포털 로그인 후 메인 또는 enpass 리다이렉트 완료 감지
-    if (stepRef.current === 'LOGIN') {
-      if (
-        url.includes('/enview/portal/') ||
-        url.includes('/main/main.face') ||
-        url.includes('portal.face')
-      ) {
-        if (!loading) console.log('[AcademicScraper] Portal login succeeded. Navigating to ERP SSO...');
-        if (!loading) webViewRef.current?.injectJavaScript(`window.ReactNativeWebView.postMessage(JSON.stringify({type:'PORTAL_READY', studentId: window.temp_user_id || ''})); true;`);
-      }
+    if (stepRef.current === 'LOGIN' && isPortalReadyUrl(url) && !loading) {
+      console.log('[AcademicScraper] Portal login succeeded. Navigating to ERP SSO...');
+      webViewRef.current?.injectJavaScript(buildWebViewPortalReadyScript());
     }
 
     // 2단계 -> 3단계: ERP 메인 도달 감지
-    if (stepRef.current === 'ERP_REDIRECT') {
-      // SSO can temporarily load portal.inu.ac.kr:7780 with the ERP URL in
-      // its query string. A substring match mistakes that blocked redirect
-      // page for an ERP document, where document.cookie is inaccessible.
-      let isHttpsErpDocument = false;
-      try {
-        const currentUrl = new URL(url);
-        isHttpsErpDocument = currentUrl.hostname === 'erp.inu.ac.kr'
-          && (currentUrl.port === '8443' || currentUrl.pathname.includes('/com/SsoCtr/') || currentUrl.pathname.startsWith('/nx/'));
-      } catch {
-        // Keep waiting for a valid ERP navigation.
-      }
+    if (stepRef.current === 'ERP_REDIRECT' && isHttpsErpDocument(url) && !loading) {
+      console.log('[AcademicScraper] ERP session reached. Injecting ERP query script...');
+      stepRef.current = 'ERP_QUERY';
+      const studentId = credsRef.current?.studentId || '';
+      const queryScript = buildWebViewErpQueryScript({
+        actionId: optionsRef.current?.actionId || 'PORTAL_GET_ACADEMIC_RECORD',
+        studentId,
+        target: optionsRef.current?.target || {},
+      });
 
-      if (isHttpsErpDocument) {
-        if (!loading) {
-          console.log('[AcademicScraper] ERP session reached. Injecting ERP query script...');
-          stepRef.current = 'ERP_QUERY';
-          const studentId = credsRef.current?.studentId || '';
-
-          const queryScript = `
-            (async function() {
-              try {
-                var metadata = window.__erpMetadata || {};
-                var wmonid = metadata.WMONID || '';
-                try {
-                  var m = document.cookie.match(/WMONID=([^;]+)/);
-                  if (m) wmonid = m[1];
-                } catch (cookieError) {
-                  // Some transition documents deny cookie reads.
-                }
-                if (!wmonid && window.WMONID) wmonid = window.WMONID;
-                if (!wmonid && window.wmonid) wmonid = window.wmonid;
-                try { if (!wmonid) wmonid = sessionStorage.getItem('WMONID') || localStorage.getItem('WMONID') || ''; } catch (_) {}
-                if (!wmonid) wmonid = 'wmon_mobile';
-
-                var RS = String.fromCharCode(30);
-                var US = String.fromCharCode(31);
-                var NULL = String.fromCharCode(3);
-                var base = 'SSV:utf-8' + RS + 'WMONID=' + wmonid + RS + '_ba_exist=' + (metadata._ba_exist || 'true') + RS + 'login_domain=' + (metadata.login_domain || 'inu.ac.kr') + RS + 'requestTimeStr=' + Date.now() + RS;
-                ['_clck', '_clsk'].forEach(function(key) { if (metadata[key]) base += key + '=' + metadata[key] + RS; });
-
-                var actionId = ${JSON.stringify(optionsRef.current?.actionId || 'PORTAL_GET_ACADEMIC_RECORD')};
-                var target = ${JSON.stringify(optionsRef.current?.target || {})};
-
-                if (
-                  actionId === 'PORTAL_GET_STUDENT_TIMETABLE' ||
-                  actionId === 'PORTAL_GET_GRADE_REPORT' ||
-                  actionId === 'PORTAL_GET_FULL_ACADEMIC_RECORD' ||
-                  (target && target.url && (target.url.indexOf('findStdSukangAplyList') >= 0 || target.url.indexOf('findTlsnAplyDetaCtntList') >= 0))
-                ) {
-                  // M002043 (개인학적조회) 메뉴 권한 확인
-                  var menuId = 'M002043';
-                  var pgmId = 'P001878';
-                  try {
-                    await fetch('/com/PermCtr/findMenuGrdOne.do?menuId=' + menuId + '&pgmId=' + pgmId, {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'text/plain; charset=UTF-8', 'REQFOUNDATAION': 'nexacro' },
-                      body: base + 'menuId=' + menuId + RS
-                    });
-                  } catch(e) {}
-
-                  // 현재 연도 및 학기 산출 (파라미터 우선)
-                  var now = new Date();
-                  var currentYy = String((target && target.data && target.data.yy) || (target && target.params && target.params.yy) || (target && target.yy) || now.getFullYear());
-                  var currentMonth = now.getMonth() + 1;
-                  var defaultTm = (currentMonth >= 2 && currentMonth <= 6) ? '10' : (currentMonth >= 8 && currentMonth <= 12) ? '20' : (currentMonth === 7) ? '30' : '40';
-                  var currentTmGbn = String((target && target.data && target.data.tmGbn) || (target && target.params && target.params.tmGbn) || (target && target.tmGbn) || defaultTm);
-
-                  // 1. 범용 다중 요청(batchRequests)이 웹에서 전달된 경우: 앱은 순수 브라우저 익스큐터 역할만 수행
-                  if (target && Array.isArray(target.batchRequests) && target.batchRequests.length > 0) {
-                    var targetMenuId = (target && target.params && target.params.menuId) || 'M001035';
-                    var targetPgmId = (target && target.params && target.params.pgmId) || 'P000886';
-                    try {
-                      await fetch('/com/PermCtr/findMenuGrdOne.do?menuId=' + targetMenuId + '&pgmId=' + targetPgmId, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'text/plain; charset=UTF-8', 'REQFOUNDATAION': 'nexacro' },
-                        body: base + 'menuId=' + targetMenuId + RS
-                      });
-                    } catch(e) {}
-
-                    var resultMap = {};
-                    var fetchPromises = target.batchRequests.map(function(item) {
-                      var reqBody = base + (item.body || '');
-                      var reqUrl = item.url;
-                      var itemMenuId = item.menuId || targetMenuId;
-                      var itemPgmId = item.pgmId || targetPgmId;
-                      if (reqUrl.indexOf('?') < 0 && itemMenuId) {
-                        reqUrl += '?menuId=' + itemMenuId + '&pgmId=' + itemPgmId;
-                      }
-                      return fetch(reqUrl, {
-                        method: item.method || 'POST',
-                        headers: { 'Content-Type': 'text/plain; charset=UTF-8', 'REQFOUNDATAION': 'nexacro' },
-                        body: reqBody
-                      }).then(function(r) { return r.text(); })
-                        .then(function(text) {
-                          resultMap[item.key] = text;
-                        })
-                        .catch(function(err) {
-                          resultMap[item.key] = '';
-                        });
-                    });
-
-                    await Promise.all(fetchPromises);
-
-                    window.ReactNativeWebView.postMessage(JSON.stringify({
-                      type: 'ACADEMIC_RESULT',
-                      data: JSON.stringify(Object.assign({
-                        actionId: actionId,
-                        yy: currentYy,
-                        tmGbn: currentTmGbn,
-                        ssv: resultMap.mainInfo || resultMap.timetableSsv || resultMap.ssv || '',
-                      }, resultMap))
-                    }));
-                  } else {
-                    // Fallback: 기본 사전 정의된 개인학적조회 일괄 조회
-                    var sid = ${JSON.stringify(studentId)};
-                    var bodyCond = 'Dataset:DS_COND' + RS +
-                      '_RowType_' + US + 'stuno' + US + 'korNm' + US + 'gbn' + US + 'colgGrscCd' + US + 'colgCd' + US + 'earnMintStom' + RS +
-                      'N' + US + sid + US + NULL + US + NULL + US + NULL + US + NULL + US + '1' + RS;
-
-                    var bodyCond02 = 'Dataset:DS_COND02' + RS +
-                      '_RowType_' + US + 'stuno' + US + 'yy' + US + 'tmGbn' + RS +
-                      'N' + US + sid + US + currentYy + US + currentTmGbn + RS;
-
-                    var bodyCond02All = 'Dataset:DS_COND02' + RS +
-                      '_RowType_' + US + 'stuno' + US + 'yy' + US + 'tmGbn' + RS +
-                      'N' + US + sid + US + '' + US + '' + RS;
-
-                    var postOpts = function(body) {
-                      return {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'text/plain; charset=UTF-8', 'REQFOUNDATAION': 'nexacro' },
-                        body: base + body
-                      };
-                    };
-
-                    var [rTimetable, rTmMrks, rScMrks, rCptn, rTmCnt, rScal, rGrdt] = await Promise.all([
-                      fetch('/uni/sreg/TsimCtr/findTlsnAplyDetaCtntList.do?menuId=' + menuId + '&pgmId=' + pgmId, postOpts(bodyCond02)).catch(function() { return null; }),
-                      fetch('/uni/sreg/TsimCtr/findTmClsfMrksList.do?menuId=' + menuId + '&pgmId=' + pgmId, postOpts(bodyCond)).catch(function() { return null; }),
-                      fetch('/uni/sreg/TsimCtr/findScClsfMrksList.do?menuId=' + menuId + '&pgmId=' + pgmId, postOpts(bodyCond02All)).catch(function() { return null; }),
-                      fetch('/uni/sreg/TsimCtr/findCptnGbnClsfMrksOne.do?menuId=' + menuId + '&pgmId=' + pgmId, postOpts(bodyCond)).catch(function() { return null; }),
-                      fetch('/uni/sreg/TsimCtr/findTmCntOne.do?menuId=' + menuId + '&pgmId=' + pgmId, postOpts(bodyCond)).catch(function() { return null; }),
-                      fetch('/uni/sreg/TsimCtr/findScalCtntList.do?menuId=' + menuId + '&pgmId=' + pgmId, postOpts(bodyCond)).catch(function() { return null; }),
-                      fetch('/uni/sreg/TsimCtr/findSustGrdtCtntList.do?menuId=' + menuId + '&pgmId=' + pgmId, postOpts(bodyCond)).catch(function() { return null; })
-                    ]);
-
-                    var textTimetable = rTimetable ? await rTimetable.text() : '';
-                    var textTmMrks = rTmMrks ? await rTmMrks.text() : '';
-                    var textScMrks = rScMrks ? await rScMrks.text() : '';
-                    var textCptn = rCptn ? await rCptn.text() : '';
-                    var textTmCnt = rTmCnt ? await rTmCnt.text() : '';
-                    var textScal = rScal ? await rScal.text() : '';
-                    var textGrdt = rGrdt ? await rGrdt.text() : '';
-
-                    window.ReactNativeWebView.postMessage(JSON.stringify({
-                      type: 'ACADEMIC_RESULT',
-                      data: JSON.stringify({
-                        actionId: actionId,
-                        ssv: textTimetable,
-                        timetableSsv: textTimetable,
-                        semesterGradesSsv: textTmMrks,
-                        courseGradesSsv: textScMrks,
-                        creditSummarySsv: textCptn,
-                        semesterCountSsv: textTmCnt,
-                        scholarshipSsv: textScal,
-                        graduationSsv: textGrdt,
-                        yy: currentYy,
-                        tmGbn: currentTmGbn
-                      })
-                    }));
-                  }
-                } else {
-                  // 기본 학적 정보 조회 (PORTAL_GET_ACADEMIC_RECORD)
-                  try {
-                    await fetch('/com/PermCtr/findMenuGrdOne.do?menuId=M002043&pgmId=P001878', {
-                      method: 'POST',
-                      headers: {
-                        'Content-Type': 'text/plain; charset=UTF-8',
-                        'REQFOUNDATAION': 'nexacro',
-                      },
-                      body: 'SSV:utf-8' + RS + 'WMONID=' + wmonid + RS + '_ba_exist=true' + RS + 'login_domain=inu.ac.kr' + RS + 'menuId=M002043' + RS
-                    });
-                  } catch(e) {}
-
-                  // 학적 기본 정보 조회
-                  var body = 'SSV:utf-8' + RS +
-                    'WMONID=' + wmonid + RS +
-                    '_ba_exist=true' + RS +
-                    'login_domain=inu.ac.kr' + RS +
-                    'Dataset:DS_COND' + RS +
-                    '_RowType_' + US + 'stuno' + US + 'korNm' + US + 'gbn' + US + 'colgGrscCd' + US + 'colgCd' + US + 'earnMintStom' + RS +
-                    'U' + US + ${JSON.stringify(studentId)} + US + NULL + US + NULL + US + NULL + US + NULL + US + '1' + RS +
-                    'O' + US + NULL + US + NULL + US + NULL + US + NULL + US + NULL + US + '1' + RS;
-
-                  var res = await fetch('/uni/sreg/TsimCtr/findBaseSchregInfoOne.do?menuId=M002043&pgmId=P001878', {
-                    method: 'POST',
-                    headers: {
-                      'Content-Type': 'text/plain; charset=UTF-8',
-                      'REQFOUNDATAION': 'nexacro',
-                    },
-                    body: body
-                  });
-
-                  var text = await res.text();
-                  if (!res.ok) throw new Error('ERP 학적 조회 HTTP 오류');
-                  var base = 'SSV:utf-8' + RS + 'WMONID=' + wmonid + RS + '_ba_exist=' + (metadata._ba_exist || 'true') + RS + 'login_domain=' + (metadata.login_domain || 'inu.ac.kr') + RS + 'requestTimeStr=' + Date.now() + RS;
-                  ['_clck', '_clsk'].forEach(function(key) { if (metadata[key]) base += key + '=' + metadata[key] + RS; });
-                  async function codeRequest(path, body) {
-                    var response = await fetch(path + '?menuId=M002043&pgmId=P001878', {
-                      method: 'POST', credentials: 'include',
-                      headers: {'Content-Type': 'text/plain; charset=UTF-8', 'REQFOUNDATAION': 'nexacro'}, body: body
-                    });
-                    if (!response.ok) throw new Error('ERP 코드 조회 실패');
-                    return response.text();
-                  }
-                  var commonCodes = '', departments = {};
-                  try {
-                    commonCodes = await codeRequest('/com/CodeCtr/findCodeComboList.do', base +
-                      'rpstCd=A0013|CA001|UB026|UB006|UB007|UB008|UB001|UB002|UB003|UB004|UB010' + RS +
-                      'useYn=1|1|1|1|1|1|1|1|1|1|1' + RS + 'textMode=N|N|N|N|N|N|N|N|N|N|N' + RS +
-                      'dataSet=DS_GEN_GBN|DS_NAT_GBN|DS_HY_SEQ_GBN|DS_CORS_GBN|DS_SCHREG_ST_GBN|DS_SCHREG_MOD_GBN|DS_ENTR_GBN|DS_ENTR_CLSF_GBN|DS_CAPA_IO_GBN|DS_SKIL_STD_GBN|DS_MIL_FINISH_GBN' + RS);
-                  } catch (_) {}
-                  try {
-                    var xml = new DOMParser().parseFromString(await codeRequest('/uni/sreg/BaimCtr/findDeptCdList1.do', base), 'text/xml');
-                    Array.from(xml.getElementsByTagName('Row')).forEach(function(row) {
-                      var code = row.querySelector('Col[id="deptCd"]');
-                      var name = row.querySelector('Col[id="deptNm"]');
-                      if (code && name) departments[code.textContent.trim()] = name.textContent.trim();
-                    });
-                  } catch (_) {}
-                  window.ReactNativeWebView.postMessage(JSON.stringify({
-                    type: 'ACADEMIC_RESULT',
-                    data: JSON.stringify({ actionId: actionId, ssv: text, commonCodes: commonCodes, departments: departments })
-                  }));
-                }
-              } catch(err) {
-                window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'ERROR', message: err.message }));
-              }
-            })();
-            true;
-          `;
-
-          setTimeout(() => {
-            webViewRef.current?.injectJavaScript(queryScript);
-          }, 1500);
-        }
-      }
+      setTimeout(() => {
+        webViewRef.current?.injectJavaScript(queryScript);
+      }, 1500);
     }
   }, []);
 
@@ -603,7 +295,7 @@ export const AcademicScraperWebView: React.FC = () => {
     <View style={styles.hiddenContainer} pointerEvents="none">
       <WebView
         ref={webViewRef}
-        injectedJavaScriptBeforeContentLoaded={SESSION_CAPTURE}
+        injectedJavaScriptBeforeContentLoaded={SESSION_CAPTURE_SCRIPT}
         source={targetUrl ? { uri: targetUrl } : IDLE_SOURCE}
         style={styles.hiddenWebView}
         javaScriptEnabled={true}
@@ -623,8 +315,6 @@ export const AcademicScraperWebView: React.FC = () => {
 
 const styles = StyleSheet.create({
   hiddenContainer: {
-    // Android may defer layout/loading for a zero-sized WebView. Keep it
-    // invisible and offscreen, but give the SSO WebView a real render surface.
     width: MIN_SCRAPER_VIEW_SIZE,
     height: MIN_SCRAPER_VIEW_SIZE,
     position: 'absolute',
