@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/logo-icon.png" width="88" alt="유니돔 아이콘" />
+<img src="docs/images/logo-icon.png" width="88" alt="유니돔 아이콘" />
 
 # 유니돔 앱
 
