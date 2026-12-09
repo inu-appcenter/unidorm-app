@@ -1,7 +1,17 @@
 // Learn more https://docs.expo.dev/guides/customizing-metro
+const fs = require('fs');
+const path = require('path');
 const { getDefaultConfig } = require('expo/metro-config');
 
 const config = getDefaultConfig(__dirname);
+const portalHelperDir = path.resolve(__dirname, '../../inu-agent/unidorm-portal-helper');
+
+if (fs.existsSync(portalHelperDir)) {
+  config.watchFolders = [
+    ...(config.watchFolders ?? []),
+    portalHelperDir,
+  ];
+}
 
 /**
  * Keep Metro out of the widget renderer submodule's own `node_modules`.
@@ -29,6 +39,7 @@ const config = getDefaultConfig(__dirname);
 config.resolver.blockList = [
   ...[config.resolver.blockList ?? []].flat(),
   /[/\\]packages[/\\]expo-widgets-glance[/\\]node_modules[/\\].*/,
+  /[/\\]unidorm-portal-helper[/\\]node_modules[/\\].*/,
 ];
 
 module.exports = config;
