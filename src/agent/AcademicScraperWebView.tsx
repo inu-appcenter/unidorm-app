@@ -18,11 +18,15 @@ import {
 } from '@inu-appcenter/inu-action-core';
 import { PortalCredentials } from './secureStore';
 import {
+  BEFORE_LOAD_ALERT_CAPTURE_SCRIPT,
   buildScraperTimeoutMessage,
   isExtraPortalLoginAlert,
   isReadyHttpsErpDocument,
   type ScraperStep,
+  type ScraperSubstep,
 } from './scraperStateHelper';
+
+const COMBINED_BEFORE_LOAD_SCRIPT = `${BEFORE_LOAD_ALERT_CAPTURE_SCRIPT}\n${SESSION_CAPTURE_SCRIPT}`;
 
 export type { ErpActionOptions };
 
@@ -53,7 +57,7 @@ let activeOptions: ErpActionOptions | null = null;
 let activeTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
 let triggerComponentScrape: ((options: ErpActionOptions) => void) | null = null;
 let abortComponentScrape: (() => void) | null = null;
-let getComponentDiagnostics: (() => { step: ScraperStep; lastUrl: string; lastAlert: string }) | null = null;
+let getComponentDiagnostics: (() => { step: ScraperStep; substep: ScraperSubstep; lastUrl: string; lastAlert: string }) | null = null;
 let resolveScraperMount: (() => void) | null = null;
 
 function waitForScraperMount(timeoutMs = 15000): Promise<void> {
@@ -116,6 +120,7 @@ export const AcademicScraperManager = {
             if (activeCreds?.studentId === creds.studentId && activeResolvers.length > 0) {
               const diagnostics = getComponentDiagnostics?.() ?? {
                 step: 'IDLE' as ScraperStep,
+                substep: 'INIT' as ScraperSubstep,
                 lastUrl: '',
                 lastAlert: '',
               };
@@ -151,9 +156,12 @@ export const AcademicScraperWebView: React.FC = () => {
   const credsRef = useRef<PortalCredentials | null>(null);
   const optionsRef = useRef<ErpActionOptions | null>(null);
   const stepRef = useRef<ScraperStep>('IDLE');
+  const substepRef = useRef<ScraperSubstep>('INIT');
   const loginScriptInjectedRef = useRef(false);
+  const loginInjectedAtRef = useRef(0);
   const portalReadyInjectedRef = useRef(false);
   const queryInjectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loginBounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastUrlRef = useRef('');
   const lastAlertRef = useRef('');
 
@@ -162,10 +170,16 @@ export const AcademicScraperWebView: React.FC = () => {
       clearTimeout(queryInjectTimerRef.current);
       queryInjectTimerRef.current = null;
     }
+    if (loginBounceTimerRef.current) {
+      clearTimeout(loginBounceTimerRef.current);
+      loginBounceTimerRef.current = null;
+    }
     stepRef.current = 'IDLE';
+    substepRef.current = 'INIT';
     credsRef.current = null;
     optionsRef.current = null;
     loginScriptInjectedRef.current = false;
+    loginInjectedAtRef.current = 0;
     portalReadyInjectedRef.current = false;
     lastUrlRef.current = '';
     lastAlertRef.current = '';
@@ -208,10 +222,16 @@ export const AcademicScraperWebView: React.FC = () => {
         clearTimeout(queryInjectTimerRef.current);
         queryInjectTimerRef.current = null;
       }
+      if (loginBounceTimerRef.current) {
+        clearTimeout(loginBounceTimerRef.current);
+        loginBounceTimerRef.current = null;
+      }
       credsRef.current = options.creds;
       optionsRef.current = options;
       stepRef.current = 'LOGIN';
+      substepRef.current = 'WAIT_LOGIN_PAGE';
       loginScriptInjectedRef.current = false;
+      loginInjectedAtRef.current = 0;
       portalReadyInjectedRef.current = false;
       lastUrlRef.current = PORTAL_LOGIN_URL;
       lastAlertRef.current = '';
@@ -223,6 +243,7 @@ export const AcademicScraperWebView: React.FC = () => {
     };
     getComponentDiagnostics = () => ({
       step: stepRef.current,
+      substep: substepRef.current,
       lastUrl: lastUrlRef.current,
       lastAlert: lastAlertRef.current,
     });
@@ -236,6 +257,10 @@ export const AcademicScraperWebView: React.FC = () => {
       if (queryInjectTimerRef.current) {
         clearTimeout(queryInjectTimerRef.current);
         queryInjectTimerRef.current = null;
+      }
+      if (loginBounceTimerRef.current) {
+        clearTimeout(loginBounceTimerRef.current);
+        loginBounceTimerRef.current = null;
       }
       if (activeTimeoutTimer) {
         clearTimeout(activeTimeoutTimer);
@@ -263,6 +288,7 @@ export const AcademicScraperWebView: React.FC = () => {
           credsRef.current = { ...credsRef.current, studentId: msg.studentId };
         }
         stepRef.current = 'ERP_REDIRECT';
+        substepRef.current = 'PORTAL_READY_SENT';
         lastUrlRef.current = ERP_SSO_URL;
         setTargetSource({ uri: ERP_SSO_URL });
       } else if (msg.type === 'ALERT') {
@@ -313,6 +339,7 @@ export const AcademicScraperWebView: React.FC = () => {
     if (stepRef.current === 'ERP_REDIRECT' && isReadyHttpsErpDocument(url)) {
       console.log('[AcademicScraper] ERP session reached. Injecting ERP query script...');
       stepRef.current = 'ERP_QUERY';
+      substepRef.current = 'ERP_PAGE_REACHED';
       const studentId = credsRef.current?.studentId || '';
       const queryScript = buildWebViewErpQueryScript({
         actionId: optionsRef.current?.actionId || 'PORTAL_GET_ACADEMIC_RECORD',
@@ -326,53 +353,101 @@ export const AcademicScraperWebView: React.FC = () => {
       queryInjectTimerRef.current = setTimeout(() => {
         queryInjectTimerRef.current = null;
         if (stepRef.current !== 'ERP_QUERY') return;
+        substepRef.current = 'QUERY_INJECTED';
         webViewRef.current?.injectJavaScript(queryScript);
       }, 1500);
     }
   }, []);
 
+  const tryInjectLoginScript = useCallback((url: string) => {
+    if (stepRef.current !== 'LOGIN' || !credsRef.current) return false;
+    if (!url || url.startsWith('about:') || !isPortalLoginUrl(url)) return false;
+
+    if (!loginScriptInjectedRef.current) {
+      loginScriptInjectedRef.current = true;
+      loginInjectedAtRef.current = Date.now();
+      substepRef.current = 'LOGIN_INJECTED';
+      const { studentId, password } = credsRef.current;
+      console.log('[AcademicScraper] Injecting login script at:', url);
+      webViewRef.current?.injectJavaScript(buildWebViewLoginScript(studentId, password));
+      return true;
+    }
+
+    // 로그인 스크립트 주입 후 1초 이상 지나 login.face가 다시 로드 완료되면 로그인 실패로 되돌아온 상태
+    if (Date.now() - loginInjectedAtRef.current >= 1000) {
+      substepRef.current = 'LOGIN_BOUNCED';
+      if (!loginBounceTimerRef.current) {
+        loginBounceTimerRef.current = setTimeout(() => {
+          loginBounceTimerRef.current = null;
+          if (stepRef.current !== 'LOGIN') return;
+          finishScrapeError(
+            new Error(
+              lastAlertRef.current ||
+                '포털 로그인에 실패했습니다. 포털 아이디와 비밀번호를 다시 확인해주세요.'
+            )
+          );
+        }, 1200);
+      }
+    }
+    return true;
+  }, [finishScrapeError]);
+
   const handleLoadEnd = useCallback((syntheticEvent?: any) => {
     if (stepRef.current === 'IDLE' || !credsRef.current) return;
 
-    const currentUrl =
-      syntheticEvent?.nativeEvent?.url ||
-      ('uri' in targetSource ? targetSource.uri : '');
-    if (currentUrl) {
-      lastUrlRef.current = currentUrl;
-    }
+    const currentUrl = syntheticEvent?.nativeEvent?.url || '';
+    if (!currentUrl || currentUrl.startsWith('about:')) return;
+    lastUrlRef.current = currentUrl;
 
-    if (stepRef.current === 'LOGIN' && isPortalLoginUrl(currentUrl)) {
-      if (loginScriptInjectedRef.current) return;
-      loginScriptInjectedRef.current = true;
-      const { studentId, password } = credsRef.current;
-      console.log('[AcademicScraper] Injecting login script at:', currentUrl);
-
-      webViewRef.current?.injectJavaScript(buildWebViewLoginScript(studentId, password));
+    if (tryInjectLoginScript(currentUrl)) {
       return;
     }
 
     tryAdvanceStepForUrl(currentUrl);
-  }, [targetSource, tryAdvanceStepForUrl]);
+  }, [tryAdvanceStepForUrl, tryInjectLoginScript]);
 
   const handleNavigationStateChange = useCallback((navState: { url: string; loading: boolean }) => {
     const { url, loading } = navState;
     if (stepRef.current === 'IDLE') return;
-    if (url) {
+    if (url && !url.startsWith('about:')) {
       lastUrlRef.current = url;
     }
 
     console.log('[AcademicScraper] Nav state change:', url, 'loading:', loading);
 
     if (!loading) {
+      if (tryInjectLoginScript(url)) {
+        return;
+      }
       tryAdvanceStepForUrl(url);
     }
-  }, [tryAdvanceStepForUrl]);
+  }, [tryAdvanceStepForUrl, tryInjectLoginScript]);
+
+  const handleWebViewError = useCallback((syntheticEvent: any) => {
+    if (stepRef.current === 'IDLE') return;
+    const desc = syntheticEvent?.nativeEvent?.description || '포털 페이지 로드 중 네트워크 오류가 발생했습니다.';
+    console.warn('[AcademicScraper] WebView load error:', desc);
+    finishScrapeError(new Error(String(desc)));
+  }, [finishScrapeError]);
+
+  const handleWebViewHttpError = useCallback((syntheticEvent: any) => {
+    if (stepRef.current === 'IDLE') return;
+    const statusCode = Number(syntheticEvent?.nativeEvent?.statusCode || 0);
+    const errUrl = String(syntheticEvent?.nativeEvent?.url || '');
+    if (
+      statusCode >= 400 &&
+      (isPortalLoginUrl(errUrl) || isReadyHttpsErpDocument(errUrl) || errUrl.includes('erp.inu.ac.kr'))
+    ) {
+      console.warn('[AcademicScraper] WebView HTTP error:', statusCode, errUrl);
+      finishScrapeError(new Error(`포털 시스템 HTTP 오류 (${statusCode})`));
+    }
+  }, [finishScrapeError]);
 
   return (
     <View style={styles.hiddenContainer} pointerEvents="none">
       <WebView
         ref={webViewRef}
-        injectedJavaScriptBeforeContentLoaded={SESSION_CAPTURE_SCRIPT}
+        injectedJavaScriptBeforeContentLoaded={COMBINED_BEFORE_LOAD_SCRIPT}
         source={targetSource}
         style={styles.hiddenWebView}
         javaScriptEnabled={true}
@@ -384,6 +459,8 @@ export const AcademicScraperWebView: React.FC = () => {
         onShouldStartLoadWithRequest={onShouldStartLoadWithRequest}
         onLoadEnd={handleLoadEnd}
         onNavigationStateChange={handleNavigationStateChange}
+        onError={handleWebViewError}
+        onHttpError={handleWebViewHttpError}
         userAgent="Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
       />
     </View>

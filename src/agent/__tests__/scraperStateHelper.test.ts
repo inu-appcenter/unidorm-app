@@ -1,5 +1,6 @@
 import { describe, it, expect } from '@jest/globals';
 import {
+  BEFORE_LOAD_ALERT_CAPTURE_SCRIPT,
   buildScraperTimeoutMessage,
   isExtraPortalLoginAlert,
   isReadyHttpsErpDocument,
@@ -50,18 +51,29 @@ describe('scraperStateHelper', () => {
   });
 
   describe('buildScraperTimeoutMessage', () => {
-    it('기존 타임아웃 접두사를 유지하고 단계·경로·알림을 포함한다', () => {
+    it('기존 타임아웃 접두사를 유지하고 단계·서브스텝·경로·알림을 포함한다', () => {
       const msg = buildScraperTimeoutMessage({
         step: 'LOGIN',
+        substep: 'LOGIN_BOUNCED',
         lastUrl: 'https://portal.inu.ac.kr:444/enview/user/login.face?token=abc',
         lastAlert: '비밀번호 변경이 필요합니다.',
       });
 
       expect(msg.startsWith('포털 ERP 정보 조회 시간 초과 (35초)')).toBe(true);
       expect(msg).toContain('step=LOGIN');
+      expect(msg).toContain('substep=LOGIN_BOUNCED');
       expect(msg).toContain('url=https://portal.inu.ac.kr:444/enview/user/login.face');
       expect(msg).not.toContain('token=abc');
       expect(msg).toContain('alert=비밀번호 변경이 필요합니다.');
+    });
+  });
+
+  describe('BEFORE_LOAD_ALERT_CAPTURE_SCRIPT', () => {
+    it('window.alert를 선제 후킹하여 ReactNativeWebView로 ALERT 메시지를 전달한다', () => {
+      expect(BEFORE_LOAD_ALERT_CAPTURE_SCRIPT).toContain('window.__unidormAlertHooked');
+      expect(BEFORE_LOAD_ALERT_CAPTURE_SCRIPT).toContain('window.alert = function');
+      expect(BEFORE_LOAD_ALERT_CAPTURE_SCRIPT).toContain("type: 'ALERT'");
+      expect(BEFORE_LOAD_ALERT_CAPTURE_SCRIPT.trim().endsWith('true;')).toBe(true);
     });
   });
 
