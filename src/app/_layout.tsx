@@ -7,9 +7,10 @@ import { useColorScheme } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 
+import UpdateToast from "../components/UpdateToast";
 import WebViewControllerPanel from "../components/WebViewControllerPanel";
 import { AcademicScraperWebView } from "../agent/AcademicScraperWebView";
-import { checkForUpdate } from "../native/updateCheck";
+import { startOtaUpdates } from "../native/otaUpdate";
 import { requestNotificationPermission } from "../push/messaging";
 import { backgroundColorFor } from "../theme";
 import { WebViewProvider } from "../webview/WebViewContext";
@@ -24,8 +25,8 @@ export default function RootLayout() {
   useEffect(() => {
     // 알림 권한 요청 (FCM 채널 생성 및 알림 권한 획득)
     void requestNotificationPermission();
-    // OTA 업데이트 체크
-    void checkForUpdate();
+    // OTA 업데이트: 묻지 않고 받아서 적용한다(적용 시점은 otaUpdate가 고른다).
+    startOtaUpdates();
   }, []);
 
   return (
@@ -61,6 +62,8 @@ export default function RootLayout() {
             <WebViewControllerPanel />
             {/* 숨김 웹뷰: 백그라운드 포털 SSO 및 학적/사생 정보 스크레이퍼 */}
             <AcademicScraperWebView />
+            {/* OTA 적용 후 첫 화면에서 한 번 띄우는 완료 안내 */}
+            <UpdateToast />
           </WebViewProvider>
         </ShareIntentProvider>
       </KeyboardProvider>

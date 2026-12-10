@@ -12,6 +12,7 @@ import {
   SCRAPE_TIMEOUT_MS,
   type ErpActionOptions,
 } from '@inu-appcenter/inu-action-core';
+import { setOtaReloadBlocker } from '../native/otaUpdate';
 import { PortalCredentials } from './secureStore';
 import {
   buildHermesSafeErpQueryScript,
@@ -155,6 +156,13 @@ export const AcademicScraperWebView: React.FC = () => {
   const webViewRef = useRef<WebView>(null);
   // `IDLE_SOURCE` = idle; see comment above.
   const [targetSource, setTargetSource] = useState<{ uri: string } | typeof IDLE_SOURCE>(IDLE_SOURCE);
+  // 조회를 시작할 때마다 올려서 WebView를 새로 마운트한다.
+  // react-native-webview는 source가 같으면 다시 로드하지 않는다(iOS는 source 내용 비교,
+  // Android는 현재 URL 비교). 이전 시도를 취소하고 곧바로 새로 시작하면 IDLE_SOURCE 전환과
+  // 로그인 URL 지정이 한 번에 렌더되어, 로그인 페이지에 멈춰 있던 WebView가 재로드되지 않고
+  // 35초 타임아웃(substep=WAIT_LOGIN_PAGE)까지 기다리게 된다. 새 인스턴스는 항상 처음부터
+  // 로드하고, 이전 시도의 늦은 로드·메시지 이벤트도 받지 않는다. 쿠키는 공유 저장소를 쓰므로 유지된다.
+  const [webViewKey, setWebViewKey] = useState(0);
   const credsRef = useRef<PortalCredentials | null>(null);
   const optionsRef = useRef<ErpActionOptions | null>(null);
   const stepRef = useRef<ScraperStep>('IDLE');
@@ -238,6 +246,7 @@ export const AcademicScraperWebView: React.FC = () => {
       lastUrlRef.current = PORTAL_LOGIN_URL;
       lastAlertRef.current = '';
       console.log('[AcademicScraper] Starting scraper for student:', options.creds?.studentId, 'action:', options.actionId || 'DEFAULT');
+      setWebViewKey((key) => key + 1);
       setTargetSource({ uri: PORTAL_LOGIN_URL });
     };
     abortComponentScrape = () => {
@@ -251,8 +260,11 @@ export const AcademicScraperWebView: React.FC = () => {
     });
     resolveScraperMount?.();
     resolveScraperMount = null;
+    // OTA 적용(앱 다시 시작)은 진행 중인 포털 조회가 끝날 때까지 미룬다.
+    setOtaReloadBlocker(() => activeScrapePromise !== null);
 
     return () => {
+      setOtaReloadBlocker(null);
       triggerComponentScrape = null;
       abortComponentScrape = null;
       getComponentDiagnostics = null;
@@ -448,6 +460,7 @@ export const AcademicScraperWebView: React.FC = () => {
   return (
     <View style={styles.hiddenContainer} pointerEvents="none">
       <WebView
+        key={webViewKey}
         ref={webViewRef}
         injectedJavaScriptBeforeContentLoaded={COMBINED_BEFORE_LOAD_SCRIPT}
         source={targetSource}
