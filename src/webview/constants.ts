@@ -1,5 +1,11 @@
 import Constants from "expo-constants";
 
+import {
+  readNativeApplicationId,
+  readUpdatesChannel,
+  resolveRootUrl,
+} from "./rootUrl";
+
 /**
  * Static configuration for the UNIDorm portal shell.
  *
@@ -13,23 +19,17 @@ import Constants from "expo-constants";
  * origin cost every launch (and every `portalUrlFor` push) a wasted round-trip
  * before the first byte of HTML.
  *
- * Overridable via `EXPO_PUBLIC_ROOT_URL`, inlined at JS-bundle time. This is
- * separate from `APP_VARIANT` (native-only, read by `app.config.js`): the
- * internal dev build (`.github/workflows/dev-build.yml`) is bundled in
- * *release* JS mode just like the store build, so `.env.production` alone
- * can't tell the two apart — the dev-build job writes this var into
- * `.env.local` so the dev variant loads `unidorm-test.pages.dev` instead.
-
- *
- * It must be a file, not a job-level env var: the JS bundle is produced by
- * `expo export:embed`, which gradle and the Xcode script phase spawn as a
- * child process during the *native* build, and the job environment does not
- * reach it — a run with `EXPO_PUBLIC_ROOT_URL` set in the job still shipped
- * an IPA with the production fallback baked in. Expo CLI always reads
- * `.env.local` from the project root, so the file survives that hand-off.
+ * Decided at run time from the installed binary's application ID (the
+ * "유니돔 Dev" variant loads `unidorm-test.pages.dev`, everything else the
+ * production portal), not from env vars inlined at bundle time — see
+ * `rootUrl.ts`. `EXPO_PUBLIC_ROOT_URL` only applies to `__DEV__` bundles.
  */
-export const ROOT_URL =
-  process.env.EXPO_PUBLIC_ROOT_URL ?? "https://unidorm.inuappcenter.kr";
+export const ROOT_URL = resolveRootUrl({
+  applicationId: readNativeApplicationId(),
+  updatesChannel: readUpdatesChannel(),
+  isDev: __DEV__,
+  envRootUrl: process.env.EXPO_PUBLIC_ROOT_URL,
+});
 
 /** Host that is considered "internal". Anything else opens in the system browser. */
 export const PORTAL_HOST = new URL(ROOT_URL).host;

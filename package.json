@@ -10,6 +10,7 @@
     "@react-native-firebase/messaging": "^24.1.1",
     "@inu-appcenter/inu-action-core": "^2.0.0",
     "expo": "~56.0.24",
+    "expo-application": "~56.0.3",
     "expo-build-properties": "~56.0.27",
     "expo-constants": "~56.0.27",
     "expo-dev-client": "~56.0.28",

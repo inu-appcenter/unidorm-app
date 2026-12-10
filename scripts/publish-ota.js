@@ -11,11 +11,13 @@
  *   npm run ota:dev -- --allow-dirty          # 커밋하지 않은 변경을 포함해 게시(개발 채널 테스트용)
  *
  * `eas update`를 그대로 쓰지 않는 이유:
- *  - EXPO_PUBLIC_ROOT_URL은 번들을 만들 때 코드에 박힌다. 지정하지 않으면 `.env`의 운영 주소가
- *    들어가, 개발 채널로 올린 업데이트가 개발용 앱에 운영 웹을 띄운다.
- *  - Metro 변환 캐시는 환경 변수가 바뀌어도 재사용된다. 개발 채널 번들을 만든 직후 운영 번들을
- *    만들면 테스트 주소가 운영 번들에 그대로 남는다(실제로 발생). 그래서 항상 --clear로 만든다.
- *  - 만든 번들의 주소를 검사한 뒤, 검사한 그 번들을 --skip-bundler로 게시한다.
+ *  - 웹뷰 주소는 이제 번들이 아니라 설치된 앱이 정한다(src/webview/rootUrl.ts: 네이티브 앱 ID,
+ *    expo-application이 없는 구 바이너리는 네이티브 OTA 채널). 그래서 주소를 환경 변수로
+ *    넣지 않는다. 대신 채널마다 APP_VARIANT를 맞춰, 업데이트 매니페스트(Constants.expoConfig의
+ *    scheme 등)가 그 채널의 앱과 같게 한다.
+ *  - Metro 변환 캐시는 환경 변수가 바뀌어도 재사용된다(2026-12-10 테스트 주소가 든 운영 번들이
+ *    만들어진 원인). 주소와는 무관해졌지만 다른 EXPO_PUBLIC_* 값이 남지 않게 항상 --clear로 만든다.
+ *  - 만든 번들이 실행 중에 주소를 고르는 코드인지 확인한 뒤, 그 번들을 --skip-bundler로 게시한다.
  */
 
 const { spawnSync } = require('child_process');
@@ -26,13 +28,20 @@ const path = require('path');
 const rootDir = path.resolve(__dirname, '..');
 const envLocalPath = path.resolve(rootDir, '.env.local');
 
-const PROD_URL = 'https://unidorm.inuappcenter.kr';
-const TEST_URL = 'https://unidorm-test.pages.dev';
-
 const CHANNELS = {
-  production: { appVariant: 'production', rootUrl: PROD_URL, forbiddenUrl: TEST_URL },
-  development: { appVariant: 'development', rootUrl: TEST_URL, forbiddenUrl: null },
+  production: { appVariant: 'production' },
+  development: { appVariant: 'development' },
 };
+
+/**
+ * 실행 중에 주소를 고르는 번들이면 Hermes 문자열 표에 모두 들어 있는 값들(src/webview/rootUrl.ts).
+ * 하나라도 없으면 주소를 번들 시점에 박던 예전 코드를 게시하려는 것이다.
+ */
+const RUNTIME_ROOT_URL_MARKERS = [
+  'ExpoApplication',
+  'https://unidorm.inuappcenter.kr',
+  'https://unidorm-test.pages.dev',
+];
 
 function readArg(name) {
   const index = process.argv.indexOf(name);
@@ -88,17 +97,15 @@ const message =
 console.log(`   커밋 ${commit}${dirty ? ' + 커밋하지 않은 변경' : ''}`);
 console.log(`   메시지 ${message}`);
 
-const env = {
-  ...process.env,
-  APP_VARIANT: config.appVariant,
-  EXPO_PUBLIC_ROOT_URL: config.rootUrl,
-};
+const env = { ...process.env, APP_VARIANT: config.appVariant };
+// 주소는 앱이 정한다. 셸에 남은 값이 구 바이너리용 마지막 대비값으로 들어가지 않게 지운다.
+delete env.EXPO_PUBLIC_ROOT_URL;
 
 const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unidorm-ota-'));
 
 try {
   // 2. 캐시 없이 번들 생성
-  console.log(`\n🔨 [2/4] 번들 생성 (EXPO_PUBLIC_ROOT_URL=${config.rootUrl}, 캐시 비움)`);
+  console.log(`\n🔨 [2/4] 번들 생성 (APP_VARIANT=${config.appVariant}, 캐시 비움)`);
   const exportStatus = run(
     'npx',
     ['expo', 'export', '--clear', '--platform', 'all', '--output-dir', outputDir],
@@ -106,20 +113,18 @@ try {
   );
   if (exportStatus !== 0) fail(`expo export 실패 (종료 코드: ${exportStatus})`);
 
-  // 3. 번들 검증: 루트 URL은 `https://`가 붙은 형태로는 이 상수에만 쓰인다.
-  console.log('\n🔍 [3/4] 번들 주소 검증');
+  // 3. 번들 검증: 웹뷰 주소를 실행 중에 고르는 코드가 들어 있는지 본다.
+  console.log('\n🔍 [3/4] 번들 검증');
   for (const platform of ['android', 'ios']) {
     const dir = path.join(outputDir, '_expo', 'static', 'js', platform);
     const bundles = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.hbc')) : [];
     if (bundles.length !== 1) fail(`${platform} 번들을 찾지 못했습니다 (${dir}).`);
     const content = fs.readFileSync(path.join(dir, bundles[0])).toString('latin1');
-    if (!content.includes(config.rootUrl)) {
-      fail(`${platform} 번들에 ${config.rootUrl}이 없습니다.`);
+    const missing = RUNTIME_ROOT_URL_MARKERS.filter((marker) => !content.includes(marker));
+    if (missing.length > 0) {
+      fail(`${platform} 번들에 ${missing.join(', ')}이 없습니다. 게시하지 않습니다.`);
     }
-    if (config.forbiddenUrl && content.includes(config.forbiddenUrl)) {
-      fail(`${platform} 번들에 ${config.forbiddenUrl}이 들어 있습니다. 게시하지 않습니다.`);
-    }
-    console.log(`   ✅ ${platform}: ${config.rootUrl}`);
+    console.log(`   ✅ ${platform}: 웹뷰 주소를 앱 ID로 고르는 번들`);
   }
 
   // 4. 검증한 번들 그대로 게시
