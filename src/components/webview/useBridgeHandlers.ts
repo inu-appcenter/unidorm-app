@@ -9,6 +9,7 @@ import { PROTOCOL_VERSION } from "../../../packages/unidorm-bridge/src/messages"
 import { handleAgentBridgeMessage } from "../../agent/agentBridgeHandler";
 import { refreshWithToken, type RefreshOutcome } from "../../native/authTokens";
 import { clearCacheAndReload } from "../../native/cache";
+import { getAppBuildInfo, setAppUpdateEventSink } from "../../native/otaUpdate";
 import { clearTokenInfo, saveTokenInfo } from "../../native/secureTokenStore";
 import { shareContent } from "../../native/share";
 import { NATIVE_FEATURES, STRINGS } from "../../webview/constants";
@@ -154,6 +155,22 @@ export function useBridgeHandlers({
           protocol: PROTOCOL_VERSION,
           features: [...NATIVE_FEATURES],
         });
+        // Every WebView runs its own Mixpanel instance, so each one registers
+        // the running OTA bundle as a super property.
+        channel.send("appBuildInfo", getAppBuildInfo());
+        // OTA update results are tracked once, through the root only.
+        if (isRoot) {
+          setAppUpdateEventSink((event) => {
+            if (!webBridgeReadyRef.current) return false;
+            try {
+              channel.send("appUpdateEvent", event);
+            } catch (error) {
+              // A schema failure would fail every retry too; drop it.
+              console.warn("[ota] appUpdateEvent send failed", error);
+            }
+            return true;
+          });
+        }
       }),
       // Push a new native sub-page screen (spec §3.B/§4). The web only emits
       // this for non-main-tab destinations.
@@ -272,6 +289,7 @@ export function useBridgeHandlers({
     ];
     return () => {
       for (const off of offs) off();
+      if (isRoot) setAppUpdateEventSink(null);
     };
   }, [
     bridge,
