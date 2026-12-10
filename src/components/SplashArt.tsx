@@ -1,7 +1,7 @@
 import { Image } from "expo-image";
 import * as SplashScreen from "expo-splash-screen";
 import { useCallback, useEffect, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
@@ -9,7 +9,11 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
+import { useOtaSnapshot } from "../native/otaUpdate";
 import { SPLASH_BACKGROUND, SPLASH_LOGO_RATIO, SPLASH_LOGO_WIDTH } from "../theme";
+
+/** White at ~85% so the status line reads as secondary to the logo. */
+const SPLASH_STATUS_COLOR = "rgba(255, 255, 255, 0.85)";
 
 /** Images that must be on screen before the system splash may be dropped. */
 const ASSET_COUNT = 1;
@@ -39,6 +43,7 @@ export default function SplashArt() {
   const opacity = useSharedValue(entrancePlayed ? 1 : 0);
 
   const [drawn, setDrawn] = useState(entrancePlayed);
+  const updateMessage = useUpdateMessage();
 
   const handOff = useCallback(() => {
     if (!systemSplashHidden) {
@@ -87,8 +92,23 @@ export default function SplashArt() {
           onError={onAssetDrawn}
         />
       </Animated.View>
+      {updateMessage ? (
+        <View style={styles.status} accessibilityLiveRegion="polite">
+          <ActivityIndicator size="small" color={SPLASH_STATUS_COLOR} />
+          <Text style={styles.statusText}>{updateMessage}</Text>
+        </View>
+      ) : null}
     </View>
   );
+}
+
+/** 실행 직후 OTA를 받아 바로 적용하는 동안 로고 아래에 띄우는 문구. */
+function useUpdateMessage(): string | null {
+  const { phase, holdingSplash } = useOtaSnapshot();
+  if (!holdingSplash) return null;
+  if (phase === "downloading") return "새 버전을 받고 있어요";
+  if (phase === "applying") return "새 버전을 적용하고 있어요";
+  return null;
 }
 
 const styles = StyleSheet.create({
@@ -106,5 +126,22 @@ const styles = StyleSheet.create({
   center: {
     alignItems: "center",
     justifyContent: "center",
+  },
+  // Pinned below the logo instead of stacked with it, so the logo stays exactly
+  // where the system splash drew it.
+  status: {
+    position: "absolute",
+    bottom: "18%",
+    left: 24,
+    right: 24,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  statusText: {
+    color: SPLASH_STATUS_COLOR,
+    fontSize: 14,
+    fontWeight: "500",
   },
 });

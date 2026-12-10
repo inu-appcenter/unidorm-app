@@ -12,6 +12,7 @@ import {
   SCRAPE_TIMEOUT_MS,
   type ErpActionOptions,
 } from '@inu-appcenter/inu-action-core';
+import { setOtaReloadBlocker } from '../native/otaUpdate';
 import { PortalCredentials } from './secureStore';
 import {
   buildHermesSafeErpQueryScript,
@@ -251,8 +252,11 @@ export const AcademicScraperWebView: React.FC = () => {
     });
     resolveScraperMount?.();
     resolveScraperMount = null;
+    // OTA 적용(앱 다시 시작)은 진행 중인 포털 조회가 끝날 때까지 미룬다.
+    setOtaReloadBlocker(() => activeScrapePromise !== null);
 
     return () => {
+      setOtaReloadBlocker(null);
       triggerComponentScrape = null;
       abortComponentScrape = null;
       getComponentDiagnostics = null;
