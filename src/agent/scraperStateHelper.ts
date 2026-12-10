@@ -2,6 +2,37 @@ import { isHttpsErpDocument } from '@inu-appcenter/inu-action-core';
 
 export type ScraperStep = 'IDLE' | 'LOGIN' | 'ERP_REDIRECT' | 'ERP_QUERY';
 
+export type ScraperSubstep =
+  | 'INIT'
+  | 'WAIT_LOGIN_PAGE'
+  | 'LOGIN_INJECTED'
+  | 'LOGIN_BOUNCED'
+  | 'PORTAL_READY_SENT'
+  | 'ERP_PAGE_REACHED'
+  | 'QUERY_INJECTED';
+
+/**
+ * login.face 재로드 시 window.onload(initEnview)가 호출하는 alert()를
+ * onLoadEnd 이전 시점부터 가로채 ReactNativeWebView로 전달합니다.
+ */
+export const BEFORE_LOAD_ALERT_CAPTURE_SCRIPT = `(function(){
+  if (window.__unidormAlertHooked) return;
+  window.__unidormAlertHooked = true;
+  var origAlert = window.alert;
+  window.alert = function(msg) {
+    var text = String(msg == null ? '' : msg);
+    window.__unidormPortalLastAlert = text;
+    try {
+      if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'ALERT', message: text }));
+      }
+    } catch (e) {}
+    if (typeof origAlert === 'function' && !window.ReactNativeWebView) {
+      return origAlert.call(window, msg);
+    }
+  };
+})(); true;`;
+
 const BASE_TIMEOUT_MESSAGE = '포털 ERP 정보 조회 시간 초과 (35초)';
 
 const EXTRA_PORTAL_LOGIN_ALERT_KEYWORDS = [
@@ -56,11 +87,16 @@ export function sanitizeUrlForDiagnostic(url: string): string {
  */
 export function buildScraperTimeoutMessage(params: {
   step: ScraperStep;
+  substep?: ScraperSubstep;
   lastUrl?: string;
   lastAlert?: string;
 }): string {
   const safePath = sanitizeUrlForDiagnostic(params.lastUrl || '');
-  const parts = [`step=${params.step}`, `url=${safePath}`];
+  const parts = [`step=${params.step}`];
+  if (params.substep) {
+    parts.push(`substep=${params.substep}`);
+  }
+  parts.push(`url=${safePath}`);
 
   const cleanAlert = (params.lastAlert || '').replace(/\s+/g, ' ').trim();
   if (cleanAlert) {
