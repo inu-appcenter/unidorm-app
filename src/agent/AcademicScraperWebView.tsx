@@ -3,9 +3,6 @@ import { StyleSheet, View } from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes';
 import {
-  buildWebViewErpQueryScript,
-  buildWebViewLoginScript,
-  buildWebViewPortalReadyScript,
   ERP_SSO_URL,
   isAllowedScraperUrl,
   isPortalLoginAlertMessage,
@@ -13,10 +10,15 @@ import {
   isPortalReadyUrl,
   PORTAL_LOGIN_URL,
   SCRAPE_TIMEOUT_MS,
-  SESSION_CAPTURE_SCRIPT,
   type ErpActionOptions,
 } from '@inu-appcenter/inu-action-core';
 import { PortalCredentials } from './secureStore';
+import {
+  buildHermesSafeErpQueryScript,
+  buildHermesSafeLoginScript,
+  HERMES_SAFE_PORTAL_READY_SCRIPT,
+  HERMES_SAFE_SESSION_CAPTURE_SCRIPT,
+} from './hermesSafeScraperScripts';
 import {
   BEFORE_LOAD_ALERT_CAPTURE_SCRIPT,
   buildScraperTimeoutMessage,
@@ -26,7 +28,7 @@ import {
   type ScraperSubstep,
 } from './scraperStateHelper';
 
-const COMBINED_BEFORE_LOAD_SCRIPT = `${BEFORE_LOAD_ALERT_CAPTURE_SCRIPT}\n${SESSION_CAPTURE_SCRIPT}`;
+const COMBINED_BEFORE_LOAD_SCRIPT = `${BEFORE_LOAD_ALERT_CAPTURE_SCRIPT}\n${HERMES_SAFE_SESSION_CAPTURE_SCRIPT}`;
 
 export type { ErpActionOptions };
 
@@ -331,7 +333,7 @@ export const AcademicScraperWebView: React.FC = () => {
       if (portalReadyInjectedRef.current) return;
       portalReadyInjectedRef.current = true;
       console.log('[AcademicScraper] Portal login succeeded. Navigating to ERP SSO...');
-      webViewRef.current?.injectJavaScript(buildWebViewPortalReadyScript());
+      webViewRef.current?.injectJavaScript(HERMES_SAFE_PORTAL_READY_SCRIPT);
       return;
     }
 
@@ -341,7 +343,7 @@ export const AcademicScraperWebView: React.FC = () => {
       stepRef.current = 'ERP_QUERY';
       substepRef.current = 'ERP_PAGE_REACHED';
       const studentId = credsRef.current?.studentId || '';
-      const queryScript = buildWebViewErpQueryScript({
+      const queryScript = buildHermesSafeErpQueryScript({
         actionId: optionsRef.current?.actionId || 'PORTAL_GET_ACADEMIC_RECORD',
         studentId,
         target: optionsRef.current?.target || {},
@@ -369,7 +371,7 @@ export const AcademicScraperWebView: React.FC = () => {
       substepRef.current = 'LOGIN_INJECTED';
       const { studentId, password } = credsRef.current;
       console.log('[AcademicScraper] Injecting login script at:', url);
-      webViewRef.current?.injectJavaScript(buildWebViewLoginScript(studentId, password));
+      webViewRef.current?.injectJavaScript(buildHermesSafeLoginScript(studentId, password));
       return true;
     }
 
