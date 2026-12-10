@@ -1,0 +1,77 @@
+import { describe, it, expect } from '@jest/globals';
+import {
+  buildScraperTimeoutMessage,
+  isExtraPortalLoginAlert,
+  isReadyHttpsErpDocument,
+  sanitizeUrlForDiagnostic,
+} from '../scraperStateHelper';
+
+describe('scraperStateHelper', () => {
+  describe('isReadyHttpsErpDocument', () => {
+    it('HTTP :8881 SSO 중간 리다이렉트 페이지는 거부한다', () => {
+      expect(
+        isReadyHttpsErpDocument(
+          'http://erp.inu.ac.kr:8881/com/SsoCtr/initPageWork.do?loginGbn=sso'
+        )
+      ).toBe(false);
+    });
+
+    it('HTTPS :8443 ERP 문서는 허용한다', () => {
+      expect(
+        isReadyHttpsErpDocument('https://erp.inu.ac.kr:8443/nx/index.html')
+      ).toBe(true);
+      expect(
+        isReadyHttpsErpDocument(
+          'https://erp.inu.ac.kr:8443/com/SsoCtr/initPageWork.do?loginGbn=sso'
+        )
+      ).toBe(true);
+    });
+
+    it('외부 호스트나 잘못된 URL은 거부한다', () => {
+      expect(isReadyHttpsErpDocument('https://evil.example.com:8443/nx/index.html')).toBe(false);
+      expect(isReadyHttpsErpDocument('')).toBe(false);
+      expect(isReadyHttpsErpDocument('not-a-url')).toBe(false);
+    });
+  });
+
+  describe('sanitizeUrlForDiagnostic', () => {
+    it('쿼리스트링과 해시를 제거하고 origin+pathname만 반환한다', () => {
+      expect(
+        sanitizeUrlForDiagnostic(
+          'https://portal.inu.ac.kr:444/enview/user/login.face?ticket=secret123#frag'
+        )
+      ).toBe('https://portal.inu.ac.kr:444/enview/user/login.face');
+    });
+
+    it('빈 문자열이나 잘못된 URL이면 unknown을 반환한다', () => {
+      expect(sanitizeUrlForDiagnostic('')).toBe('unknown');
+      expect(sanitizeUrlForDiagnostic('invalid-url')).toBe('unknown');
+    });
+  });
+
+  describe('buildScraperTimeoutMessage', () => {
+    it('기존 타임아웃 접두사를 유지하고 단계·경로·알림을 포함한다', () => {
+      const msg = buildScraperTimeoutMessage({
+        step: 'LOGIN',
+        lastUrl: 'https://portal.inu.ac.kr:444/enview/user/login.face?token=abc',
+        lastAlert: '비밀번호 변경이 필요합니다.',
+      });
+
+      expect(msg.startsWith('포털 ERP 정보 조회 시간 초과 (35초)')).toBe(true);
+      expect(msg).toContain('step=LOGIN');
+      expect(msg).toContain('url=https://portal.inu.ac.kr:444/enview/user/login.face');
+      expect(msg).not.toContain('token=abc');
+      expect(msg).toContain('alert=비밀번호 변경이 필요합니다.');
+    });
+  });
+
+  describe('isExtraPortalLoginAlert', () => {
+    it('한글 및 영문 로그인 차단/실패 알림을 감지한다', () => {
+      expect(isExtraPortalLoginAlert('계정이 잠금 상태입니다.')).toBe(true);
+      expect(isExtraPortalLoginAlert('비밀번호가 만료되어 변경이 필요합니다.')).toBe(true);
+      expect(isExtraPortalLoginAlert('Account locked by policy')).toBe(true);
+      expect(isExtraPortalLoginAlert('Invalid credentials')).toBe(true);
+      expect(isExtraPortalLoginAlert('정상 처리되었습니다.')).toBe(false);
+    });
+  });
+});

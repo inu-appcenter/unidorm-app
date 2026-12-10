@@ -8,7 +8,6 @@ import {
   buildWebViewPortalReadyScript,
   ERP_SSO_URL,
   isAllowedScraperUrl,
-  isHttpsErpDocument,
   isPortalLoginAlertMessage,
   isPortalLoginUrl,
   isPortalReadyUrl,
@@ -18,6 +17,12 @@ import {
   type ErpActionOptions,
 } from '@inu-appcenter/inu-action-core';
 import { PortalCredentials } from './secureStore';
+import {
+  buildScraperTimeoutMessage,
+  isExtraPortalLoginAlert,
+  isReadyHttpsErpDocument,
+  type ScraperStep,
+} from './scraperStateHelper';
 
 export type { ErpActionOptions };
 
@@ -47,6 +52,8 @@ let activeCreds: PortalCredentials | null = null;
 let activeOptions: ErpActionOptions | null = null;
 let activeTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
 let triggerComponentScrape: ((options: ErpActionOptions) => void) | null = null;
+let abortComponentScrape: (() => void) | null = null;
+let getComponentDiagnostics: (() => { step: ScraperStep; lastUrl: string; lastAlert: string }) | null = null;
 let resolveScraperMount: (() => void) | null = null;
 
 function waitForScraperMount(timeoutMs = 15000): Promise<void> {
@@ -91,6 +98,7 @@ export const AcademicScraperManager = {
         clearTimeout(activeTimeoutTimer);
         activeTimeoutTimer = null;
       }
+      abortComponentScrape?.();
     }
 
     activeCreds = creds;
@@ -106,12 +114,18 @@ export const AcademicScraperManager = {
           if (activeTimeoutTimer) clearTimeout(activeTimeoutTimer);
           activeTimeoutTimer = setTimeout(() => {
             if (activeCreds?.studentId === creds.studentId && activeResolvers.length > 0) {
-              const err = new Error('포털 ERP 정보 조회 시간 초과 (35초)');
+              const diagnostics = getComponentDiagnostics?.() ?? {
+                step: 'IDLE' as ScraperStep,
+                lastUrl: '',
+                lastAlert: '',
+              };
+              const err = new Error(buildScraperTimeoutMessage(diagnostics));
               activeResolvers.forEach((r) => r.reject(err));
               activeResolvers = [];
               activeScrapePromise = null;
               activeCreds = null;
               activeOptions = null;
+              abortComponentScrape?.();
             }
           }, SCRAPE_TIMEOUT_MS);
         })
@@ -132,12 +146,31 @@ export const AcademicScraperManager = {
 
 export const AcademicScraperWebView: React.FC = () => {
   const webViewRef = useRef<WebView>(null);
-  // `null` = idle; see `IDLE_SOURCE`.
-  const [targetUrl, setTargetUrl] = useState<string | null>(null);
+  // `IDLE_SOURCE` = idle; see comment above.
+  const [targetSource, setTargetSource] = useState<{ uri: string } | typeof IDLE_SOURCE>(IDLE_SOURCE);
   const credsRef = useRef<PortalCredentials | null>(null);
   const optionsRef = useRef<ErpActionOptions | null>(null);
-  const stepRef = useRef<'IDLE' | 'LOGIN' | 'ERP_REDIRECT' | 'ERP_QUERY'>('IDLE');
+  const stepRef = useRef<ScraperStep>('IDLE');
   const loginScriptInjectedRef = useRef(false);
+  const portalReadyInjectedRef = useRef(false);
+  const queryInjectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastUrlRef = useRef('');
+  const lastAlertRef = useRef('');
+
+  const resetScraperState = useCallback(() => {
+    if (queryInjectTimerRef.current) {
+      clearTimeout(queryInjectTimerRef.current);
+      queryInjectTimerRef.current = null;
+    }
+    stepRef.current = 'IDLE';
+    credsRef.current = null;
+    optionsRef.current = null;
+    loginScriptInjectedRef.current = false;
+    portalReadyInjectedRef.current = false;
+    lastUrlRef.current = '';
+    lastAlertRef.current = '';
+    setTargetSource(IDLE_SOURCE);
+  }, []);
 
   const finishScrapeSuccess = useCallback((result: string) => {
     if (activeTimeoutTimer) {
@@ -151,11 +184,8 @@ export const AcademicScraperWebView: React.FC = () => {
     activeOptions = null;
     resolvers.forEach((r) => r.resolve(result));
 
-    stepRef.current = 'IDLE';
-    credsRef.current = null;
-    optionsRef.current = null;
-    setTargetUrl(null);
-  }, []);
+    resetScraperState();
+  }, [resetScraperState]);
 
   const finishScrapeError = useCallback((err: Error) => {
     if (activeTimeoutTimer) {
@@ -169,26 +199,44 @@ export const AcademicScraperWebView: React.FC = () => {
     activeOptions = null;
     resolvers.forEach((r) => r.reject(err));
 
-    stepRef.current = 'IDLE';
-    credsRef.current = null;
-    optionsRef.current = null;
-    setTargetUrl(null);
-  }, []);
+    resetScraperState();
+  }, [resetScraperState]);
 
   useLayoutEffect(() => {
     triggerComponentScrape = (options: ErpActionOptions) => {
+      if (queryInjectTimerRef.current) {
+        clearTimeout(queryInjectTimerRef.current);
+        queryInjectTimerRef.current = null;
+      }
       credsRef.current = options.creds;
       optionsRef.current = options;
       stepRef.current = 'LOGIN';
       loginScriptInjectedRef.current = false;
+      portalReadyInjectedRef.current = false;
+      lastUrlRef.current = PORTAL_LOGIN_URL;
+      lastAlertRef.current = '';
       console.log('[AcademicScraper] Starting scraper for student:', options.creds?.studentId, 'action:', options.actionId || 'DEFAULT');
-      setTargetUrl(PORTAL_LOGIN_URL);
+      setTargetSource({ uri: PORTAL_LOGIN_URL });
     };
+    abortComponentScrape = () => {
+      resetScraperState();
+    };
+    getComponentDiagnostics = () => ({
+      step: stepRef.current,
+      lastUrl: lastUrlRef.current,
+      lastAlert: lastAlertRef.current,
+    });
     resolveScraperMount?.();
     resolveScraperMount = null;
 
     return () => {
       triggerComponentScrape = null;
+      abortComponentScrape = null;
+      getComponentDiagnostics = null;
+      if (queryInjectTimerRef.current) {
+        clearTimeout(queryInjectTimerRef.current);
+        queryInjectTimerRef.current = null;
+      }
       if (activeTimeoutTimer) {
         clearTimeout(activeTimeoutTimer);
         activeTimeoutTimer = null;
@@ -201,7 +249,7 @@ export const AcademicScraperWebView: React.FC = () => {
         activeOptions = null;
       }
     };
-  }, []);
+  }, [resetScraperState]);
 
   const handleMessage = useCallback((event: WebViewMessageEvent) => {
     const raw = event.nativeEvent.data;
@@ -215,11 +263,16 @@ export const AcademicScraperWebView: React.FC = () => {
           credsRef.current = { ...credsRef.current, studentId: msg.studentId };
         }
         stepRef.current = 'ERP_REDIRECT';
-        setTargetUrl(ERP_SSO_URL);
+        lastUrlRef.current = ERP_SSO_URL;
+        setTargetSource({ uri: ERP_SSO_URL });
       } else if (msg.type === 'ALERT') {
         const text = String(msg.message || '');
+        lastAlertRef.current = text;
         console.warn('[AcademicScraper] Web alert detected:', text);
-        if (isPortalLoginAlertMessage(text)) {
+        if (
+          isPortalLoginAlertMessage(text) ||
+          (stepRef.current === 'LOGIN' && isExtraPortalLoginAlert(text))
+        ) {
           finishScrapeError(new Error(text || '포털 로그인에 실패했습니다.'));
         }
       } else if (msg.type === 'ACADEMIC_RESULT') {
@@ -244,38 +297,20 @@ export const AcademicScraperWebView: React.FC = () => {
     return false;
   }, []);
 
-  const handleLoadEnd = useCallback((syntheticEvent?: any) => {
-    if (stepRef.current === 'IDLE' || !credsRef.current) return;
-
-    if (stepRef.current === 'LOGIN') {
-      const currentUrl = syntheticEvent?.nativeEvent?.url || targetUrl || '';
-      if (!isPortalLoginUrl(currentUrl)) {
-        return;
-      }
-
-      if (loginScriptInjectedRef.current) return;
-      loginScriptInjectedRef.current = true;
-      const { studentId, password } = credsRef.current;
-      console.log('[AcademicScraper] Injecting login script at:', currentUrl);
-
-      webViewRef.current?.injectJavaScript(buildWebViewLoginScript(studentId, password));
-    }
-  }, [targetUrl]);
-
-  const handleNavigationStateChange = useCallback((navState: { url: string; loading: boolean }) => {
-    const { url, loading } = navState;
-    if (stepRef.current === 'IDLE') return;
-
-    console.log('[AcademicScraper] Nav state change:', url, 'loading:', loading);
+  const tryAdvanceStepForUrl = useCallback((url: string) => {
+    if (!url || stepRef.current === 'IDLE') return;
 
     // 1단계 -> 2단계: 포털 로그인 후 메인 또는 enpass 리다이렉트 완료 감지
-    if (stepRef.current === 'LOGIN' && isPortalReadyUrl(url) && !loading) {
+    if (stepRef.current === 'LOGIN' && isPortalReadyUrl(url)) {
+      if (portalReadyInjectedRef.current) return;
+      portalReadyInjectedRef.current = true;
       console.log('[AcademicScraper] Portal login succeeded. Navigating to ERP SSO...');
       webViewRef.current?.injectJavaScript(buildWebViewPortalReadyScript());
+      return;
     }
 
-    // 2단계 -> 3단계: ERP 메인 도달 감지
-    if (stepRef.current === 'ERP_REDIRECT' && isHttpsErpDocument(url) && !loading) {
+    // 2단계 -> 3단계: 최종 HTTPS ERP 문서 도달 감지 (HTTP :8881 SSO 중간 페이지 제외)
+    if (stepRef.current === 'ERP_REDIRECT' && isReadyHttpsErpDocument(url)) {
       console.log('[AcademicScraper] ERP session reached. Injecting ERP query script...');
       stepRef.current = 'ERP_QUERY';
       const studentId = credsRef.current?.studentId || '';
@@ -285,18 +320,60 @@ export const AcademicScraperWebView: React.FC = () => {
         target: optionsRef.current?.target || {},
       });
 
-      setTimeout(() => {
+      if (queryInjectTimerRef.current) {
+        clearTimeout(queryInjectTimerRef.current);
+      }
+      queryInjectTimerRef.current = setTimeout(() => {
+        queryInjectTimerRef.current = null;
+        if (stepRef.current !== 'ERP_QUERY') return;
         webViewRef.current?.injectJavaScript(queryScript);
       }, 1500);
     }
   }, []);
+
+  const handleLoadEnd = useCallback((syntheticEvent?: any) => {
+    if (stepRef.current === 'IDLE' || !credsRef.current) return;
+
+    const currentUrl =
+      syntheticEvent?.nativeEvent?.url ||
+      ('uri' in targetSource ? targetSource.uri : '');
+    if (currentUrl) {
+      lastUrlRef.current = currentUrl;
+    }
+
+    if (stepRef.current === 'LOGIN' && isPortalLoginUrl(currentUrl)) {
+      if (loginScriptInjectedRef.current) return;
+      loginScriptInjectedRef.current = true;
+      const { studentId, password } = credsRef.current;
+      console.log('[AcademicScraper] Injecting login script at:', currentUrl);
+
+      webViewRef.current?.injectJavaScript(buildWebViewLoginScript(studentId, password));
+      return;
+    }
+
+    tryAdvanceStepForUrl(currentUrl);
+  }, [targetSource, tryAdvanceStepForUrl]);
+
+  const handleNavigationStateChange = useCallback((navState: { url: string; loading: boolean }) => {
+    const { url, loading } = navState;
+    if (stepRef.current === 'IDLE') return;
+    if (url) {
+      lastUrlRef.current = url;
+    }
+
+    console.log('[AcademicScraper] Nav state change:', url, 'loading:', loading);
+
+    if (!loading) {
+      tryAdvanceStepForUrl(url);
+    }
+  }, [tryAdvanceStepForUrl]);
 
   return (
     <View style={styles.hiddenContainer} pointerEvents="none">
       <WebView
         ref={webViewRef}
         injectedJavaScriptBeforeContentLoaded={SESSION_CAPTURE_SCRIPT}
-        source={targetUrl ? { uri: targetUrl } : IDLE_SOURCE}
+        source={targetSource}
         style={styles.hiddenWebView}
         javaScriptEnabled={true}
         domStorageEnabled={true}
