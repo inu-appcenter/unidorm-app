@@ -3,7 +3,9 @@
  *
  * 사용자에게 묻지 않고 새 번들을 받아 적용한다. 적용 시점만 고른다.
  *  - 실행 직후, 스플래시가 떠 있는 동안 받아지면 스플래시에 진행 문구를 띄우고 바로 다시 시작한다.
- *  - 늦게 받아지면 사용 중에는 건드리지 않고, 앱이 백그라운드에 갔다가 돌아올 때 다시 시작한다.
+ *  - 늦게 받아지면 사용 중에는 건드리지 않고, 앱이 백그라운드에 오래(RESUME_APPLY_MIN_BACKGROUND_MS)
+ *    있다가 돌아올 때 다시 시작한다. 짧은 이탈은 건드리지 않는다: Android는 파일 선택 창·카메라·
+ *    권한 요청 창이 떠도 background가 되므로, 사진을 첨부하고 돌아온 순간 쓰던 글이 날아갈 수 있다.
  *    그 전에 앱을 완전히 끄면 expo-updates 기본 동작대로 다음 실행 때 적용된다.
  *  - 사생증 동기화(포털 스크레이핑)처럼 끊기면 안 되는 작업 중에는 다시 시작을 미룬다.
  *
@@ -28,6 +30,12 @@ import { SPLASH_BACKGROUND } from '../theme';
 export const LAUNCH_HOLD_WINDOW_MS = 3000;
 /** 스플래시를 붙잡고 다운로드를 기다리는 최대 시간. 넘기면 스플래시를 풀고 다음 복귀 때 적용한다. */
 export const LAUNCH_DOWNLOAD_BUDGET_MS = 8000;
+/**
+ * 받아 둔 업데이트를 복귀 시 적용하려면 이 시간 이상 백그라운드에 있어야 한다.
+ * 다른 앱에 잠깐 다녀오거나 파일 선택 창·카메라에서 돌아온 경우(Android)는 사용 흐름이
+ * 이어지므로 다시 시작하지 않는다.
+ */
+export const RESUME_APPLY_MIN_BACKGROUND_MS = 5 * 60 * 1000;
 /** 앱 복귀 시 업데이트를 다시 확인하는 최소 간격. */
 export const RESUME_CHECK_INTERVAL_MS = 30 * 60 * 1000;
 
@@ -80,7 +88,8 @@ let launchedAt = 0;
 let lastCheckAt = 0;
 let readyUpdate: ReadyUpdate | null = null;
 let releaseSplashTimer: ReturnType<typeof setTimeout> | null = null;
-let sawBackground = false;
+/** 마지막으로 background가 된 시각. 포그라운드에 있으면 null. */
+let backgroundedAt: number | null = null;
 let appStateSub: { remove: () => void } | null = null;
 let reloadBlocker: (() => boolean) | null = null;
 
@@ -395,14 +404,16 @@ async function applyReadyUpdate(trigger: 'launch' | 'resume'): Promise<void> {
 
 function handleAppStateChange(next: AppStateStatus): void {
   if (next === 'background') {
-    sawBackground = true;
+    backgroundedAt ??= Date.now();
     return;
   }
-  if (next !== 'active' || !sawBackground) return;
-  sawBackground = false;
+  // iOS의 inactive(알림 센터, 권한 알림 등)는 이탈로 보지 않는다.
+  if (next !== 'active' || backgroundedAt === null) return;
+  const awayMs = Date.now() - backgroundedAt;
+  backgroundedAt = null;
 
   if (readyUpdate) {
-    void applyReadyUpdate('resume');
+    if (awayMs >= RESUME_APPLY_MIN_BACKGROUND_MS) void applyReadyUpdate('resume');
   } else if (Date.now() - lastCheckAt >= RESUME_CHECK_INTERVAL_MS) {
     void checkAndDownload('resume');
   }
@@ -433,7 +444,7 @@ export function __resetOtaForTests(): void {
   launchedAt = 0;
   lastCheckAt = 0;
   readyUpdate = null;
-  sawBackground = false;
+  backgroundedAt = null;
   reloadBlocker = null;
   eventQueue = [];
   eventSink = null;

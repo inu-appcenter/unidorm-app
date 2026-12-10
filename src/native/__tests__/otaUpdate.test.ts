@@ -40,6 +40,8 @@ import {
   getOtaSnapshot,
   LAUNCH_DOWNLOAD_BUDGET_MS,
   markLaunchRevealed,
+  RESUME_APPLY_MIN_BACKGROUND_MS,
+  RESUME_CHECK_INTERVAL_MS,
   setAppUpdateEventSink,
   setOtaReloadBlocker,
   startOtaUpdates,
@@ -64,8 +66,10 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function goBackgroundAndReturn() {
+/** 백그라운드에 awayMs 동안 있다가 돌아온다. 타이머는 돌리지 않고 시계만 옮긴다. */
+function goBackgroundAndReturn(awayMs = RESUME_APPLY_MIN_BACKGROUND_MS) {
   appStateHandler?.('background');
+  jest.setSystemTime(Date.now() + awayMs);
   appStateHandler?.('active');
 }
 
@@ -284,6 +288,54 @@ describe('otaUpdate', () => {
     expect(mockUpdates.reloadAsync).not.toHaveBeenCalled();
 
     scraping = false;
+    goBackgroundAndReturn();
+    await flush();
+    expect(mockUpdates.reloadAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it('파일 선택 창·다른 앱에 잠깐 다녀온 정도로는 다시 시작하지 않는다', async () => {
+    mockUpdates.checkForUpdateAsync.mockResolvedValue(available('bundle-new'));
+    mockUpdates.fetchUpdateAsync.mockResolvedValue(fetched('bundle-new'));
+    markLaunchRevealed();
+
+    startOtaUpdates();
+    await flush();
+
+    // Android는 파일 선택 창·카메라·권한 요청 창에서도 background가 된다.
+    goBackgroundAndReturn(30 * 1000);
+    await flush();
+    goBackgroundAndReturn(RESUME_APPLY_MIN_BACKGROUND_MS - 1);
+    await flush();
+    expect(mockUpdates.reloadAsync).not.toHaveBeenCalled();
+
+    // iOS의 inactive(알림 센터 등)는 이탈로 치지 않는다.
+    appStateHandler?.('inactive');
+    jest.setSystemTime(Date.now() + RESUME_APPLY_MIN_BACKGROUND_MS);
+    appStateHandler?.('active');
+    await flush();
+    expect(mockUpdates.reloadAsync).not.toHaveBeenCalled();
+
+    goBackgroundAndReturn();
+    await flush();
+    expect(mockUpdates.reloadAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it('복귀 때 새로 찾은 업데이트는 받아만 두고 그 자리에서 다시 시작하지 않는다', async () => {
+    markLaunchRevealed();
+    startOtaUpdates();
+    await flush();
+    expect(mockUpdates.checkForUpdateAsync).toHaveBeenCalledTimes(1);
+
+    mockUpdates.checkForUpdateAsync.mockResolvedValue(available('bundle-new'));
+    mockUpdates.fetchUpdateAsync.mockResolvedValue(fetched('bundle-new'));
+    goBackgroundAndReturn(RESUME_CHECK_INTERVAL_MS);
+    await flush();
+
+    expect(mockUpdates.checkForUpdateAsync).toHaveBeenCalledTimes(2);
+    expect(mockUpdates.fetchUpdateAsync).toHaveBeenCalledTimes(1);
+    expect(mockUpdates.reloadAsync).not.toHaveBeenCalled();
+    expect(getOtaSnapshot()).toMatchObject({ phase: 'idle', holdingSplash: false });
+
     goBackgroundAndReturn();
     await flush();
     expect(mockUpdates.reloadAsync).toHaveBeenCalledTimes(1);
