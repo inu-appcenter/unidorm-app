@@ -70,8 +70,8 @@
     "test": "jest",
     "check:deps": "expo install --check",
     "fix:deps": "expo install --fix",
-    "ota:prod": "eas update --channel production --platform all",
-    "ota:dev": "eas update --channel development --platform all"
+    "ota:prod": "node ./scripts/publish-ota.js --channel production",
+    "ota:dev": "node ./scripts/publish-ota.js --channel development"
   },
   "private": true
 }
