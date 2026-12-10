@@ -91,3 +91,27 @@ Always use the automated build scripts:
   - Sets `APP_VARIANT=development` (Application ID: `com.hjunieee.inudormitory.dev`, Dev badge icon).
   - Temporarily wires `EXPO_PUBLIC_ROOT_URL=https://unidorm-test.pages.dev`.
   - Cleans up `.env.local` automatically upon build completion so it never pollutes future production builds.
+
+# OTA (EAS Update) Publishing
+
+**DO NOT** run `eas update` directly. Always use the scripts:
+
+```bash
+npm run ota:prod                       # production channel
+npm run ota:dev                        # development channel ("유니돔 Dev" builds)
+npm run ota:prod -- --dry-run          # build + verify only, publish nothing
+npm run ota:prod -- --message "..."    # default message: last commit subject (short hash)
+```
+
+`scripts/publish-ota.js` exists because plain `eas update` can ship the wrong bundle:
+
+- `EXPO_PUBLIC_ROOT_URL` is inlined at bundle time. Without it, `.env`'s production URL
+  ends up in development-channel updates, so the dev app loads the production web.
+- Metro's transform cache is reused even when env vars change. Exporting a development
+  bundle and then a production one left `https://unidorm-test.pages.dev` in the
+  production bundle (caught before publishing on 2026-12-10). The script always exports
+  with `--clear`.
+- It checks both `.hbc` bundles for the channel's root URL (and, for production, the
+  absence of the test URL), then publishes exactly that output with `--skip-bundler`.
+- It refuses to run with uncommitted changes (`--allow-dirty` to override for
+  development-channel tests) or a leftover `.env.local`.
