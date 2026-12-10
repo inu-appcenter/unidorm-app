@@ -68,9 +68,28 @@ version range (`"^0.1.0"`) and drop the submodule — no reason to keep both.
   app — they're UniDorm-specific, unlike the renderer itself.
 
 
+# WebView root URL — decided by the installed app, not the bundle
+
+`ROOT_URL` (`src/webview/constants.ts` → `src/webview/rootUrl.ts`) is resolved at
+run time from the **native application ID** (`ExpoApplication.applicationId`):
+`com.hjunieee.inudormitory.dev` / `com.inuappcenter.unidorm.dev` load
+`https://unidorm-test.pages.dev`, every other ID loads `https://unidorm.inuappcenter.kr`.
+Every bundle contains both URLs; that is expected.
+
+- Never derive it from `Constants.expoConfig` (comes from the OTA manifest) or from
+  `EXPO_PUBLIC_*` in release code. `EXPO_PUBLIC_ROOT_URL` is honored only in `__DEV__`
+  bundles (local override via `.env.local`), so do not put it in `.env`.
+- Binaries built before `expo-application` was added have no `ExpoApplication`
+  module. On those, the root URL follows the native EAS Update channel
+  (`ExpoUpdates.channel`: `development` → test, `production` → production). Both
+  modules are looked up with `requireOptionalNativeModule`; never `import` from
+  `expo-application` (it throws at import time on such binaries).
+- Adding a dev variant means updating `DEV_APPLICATION_IDS` (a test checks it
+  against `app.config.js`).
+
 # Android Build Guidelines (Production vs Development)
 
-**DO NOT** manually invoke Gradle or leave raw `.env.local` files in the repository. Doing so can cause bundle cache pollution where development URLs (`unidorm-test.pages.dev`) leak into production binaries.
+**DO NOT** manually invoke Gradle. The build script prebuilds with the right `APP_VARIANT`, which sets the application ID and therefore the portal.
 
 Always use the automated build scripts:
 
@@ -80,17 +99,14 @@ Always use the automated build scripts:
   ```
   - Automatically ensures `.env.local` is purged.
   - Injects `unidorm.jks` release keystore credentials.
-  - Clears stale Metro/JS bundle assets to avoid URL caching.
   - Builds both `unidorm-prod.aab` and `unidorm-prod.apk`.
-  - **Self-Verification Assertion**: Automatically scans the compiled bundle to ensure NO development URLs (`unidorm-test.pages.dev`) are present, failing the build immediately if violated.
+  - **Self-Verification Assertion**: checks the compiled bundle picks the portal at run time (contains both portal URLs and the `ExpoApplication` lookup), failing the build otherwise.
 
 - **Development Standalone Build (APK)**:
   ```bash
   npm run build:android:dev
   ```
-  - Sets `APP_VARIANT=development` (Application ID: `com.hjunieee.inudormitory.dev`, Dev badge icon).
-  - Temporarily wires `EXPO_PUBLIC_ROOT_URL=https://unidorm-test.pages.dev`.
-  - Cleans up `.env.local` automatically upon build completion so it never pollutes future production builds.
+  - Sets `APP_VARIANT=development` (Application ID: `com.hjunieee.inudormitory.dev`, Dev badge icon), which makes the app load `unidorm-test.pages.dev`.
 
 # OTA (EAS Update) Publishing
 
@@ -105,13 +121,13 @@ npm run ota:prod -- --message "..."    # default message: last commit subject (s
 
 `scripts/publish-ota.js` exists because plain `eas update` can ship the wrong bundle:
 
-- `EXPO_PUBLIC_ROOT_URL` is inlined at bundle time. Without it, `.env`'s production URL
-  ends up in development-channel updates, so the dev app loads the production web.
-- Metro's transform cache is reused even when env vars change. Exporting a development
-  bundle and then a production one left `https://unidorm-test.pages.dev` in the
-  production bundle (caught before publishing on 2026-12-10). The script always exports
-  with `--clear`.
-- It checks both `.hbc` bundles for the channel's root URL (and, for production, the
-  absence of the test URL), then publishes exactly that output with `--skip-bundler`.
+- The root URL no longer depends on the bundle (see above), but `APP_VARIANT` still
+  shapes the update manifest (`Constants.expoConfig`: scheme, bundle IDs), so the script
+  sets it per channel.
+- Metro's transform cache is reused even when env vars change (on 2026-12-10 it left
+  the test URL in a production bundle, back when the URL was inlined). The script
+  always exports with `--clear`.
+- It checks both `.hbc` bundles pick the portal at run time, then publishes exactly
+  that output with `--skip-bundler`.
 - It refuses to run with uncommitted changes (`--allow-dirty` to override for
   development-channel tests) or a leftover `.env.local`.
