@@ -1,16 +1,15 @@
+import {
+  classifyPortalError,
+  type AcademicWorkerResult,
+} from '@inu-appcenter/inu-action-core';
 import { PortalSecureStore } from './secureStore';
 import { AcademicScraperManager } from './AcademicScraperWebView';
 
-export interface AcademicWorkerResult {
-  success: boolean;
-  rawSsv?: string;
-  errorCode?: 'NO_CREDENTIALS' | 'LOGIN_FAILED' | 'ERP_ERROR' | 'NETWORK_ERROR';
-  errorMessage?: string;
-}
+export type { AcademicWorkerResult };
 
 /**
  * 포털 SSO 로그인 및 ERP 학적 정보 조회를 단말기(모바일)의 숨김 웹뷰에서 수행하는 초경량 워커.
- * 앱 내부에 비즈니스 로직이나 파서를 두지 않고, 원본 텍스트(SSV)만 웹/서버 파이프라인으로 안전하게 전달합니다.
+ * 앱 내부에 비즈니스 로직이나 파서를 두지 않고, 원본 텍스트(SSV)만 웹/서버 파이프라인으로 전달합니다.
  */
 export async function fetchAcademicInfoLocally(): Promise<AcademicWorkerResult> {
   const creds = await PortalSecureStore.getCredentials();
@@ -35,10 +34,9 @@ export async function fetchAcademicInfoLocally(): Promise<AcademicWorkerResult> 
   } catch (error: any) {
     console.warn('[academicWorker] fetchAcademicInfoLocally error:', error);
     const msg = error?.message || '학적 정보 조회 중 오류가 발생했습니다.';
-    const isLoginError = msg.includes('비밀번호') || msg.includes('아이디') || msg.includes('로그인') || msg.includes('휴면');
     return {
       success: false,
-      errorCode: isLoginError ? 'LOGIN_FAILED' : msg.includes('ERP') ? 'ERP_ERROR' : 'NETWORK_ERROR',
+      errorCode: classifyPortalError(msg),
       errorMessage: msg,
     };
   }
