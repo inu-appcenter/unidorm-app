@@ -13,7 +13,16 @@ import {
   type ErpActionOptions,
 } from '@inu-appcenter/inu-action-core';
 import { setOtaReloadBlocker } from '../native/otaUpdate';
-import { PortalCredentials } from './secureStore';
+import { PortalCredentials, PortalSecureStore } from './secureStore';
+import {
+  createBusyError,
+  createCooldownError,
+  createCredentialsRejectedError,
+  getCooldownRemainingMs,
+  isPortalGuardError,
+  recordScrapeFailure,
+  recordScrapeSuccess,
+} from './portalRequestGuard';
 import {
   buildHermesSafeErpQueryScript,
   buildHermesSafeLoginScript,
@@ -24,6 +33,7 @@ import {
   BEFORE_LOAD_ALERT_CAPTURE_SCRIPT,
   buildScraperTimeoutMessage,
   isExtraPortalLoginAlert,
+  isPortalCredentialRejectionAlert,
   isReadyHttpsErpDocument,
   type ScraperStep,
   type ScraperSubstep,
@@ -80,6 +90,24 @@ function waitForScraperMount(timeoutMs = 15000): Promise<void> {
   });
 }
 
+/**
+ * ERP 조회 결과(JSON 문자열)의 timings에 포털 로그인·SSO에 걸린 시간을 더한다.
+ * JSON이 아니면 그대로 돌려준다.
+ */
+export function attachLoginTiming(data: unknown, loginSsoMs: number | undefined): string {
+  const raw = typeof data === 'string' ? data : String(data ?? '');
+  if (loginSsoMs === undefined) return raw;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return raw;
+    const timings = parsed.timings && typeof parsed.timings === 'object' ? parsed.timings : {};
+    parsed.timings = { ...timings, loginSsoMs };
+    return JSON.stringify(parsed);
+  } catch {
+    return raw;
+  }
+}
+
 export const AcademicScraperManager = {
   executeScrape(creds: PortalCredentials): Promise<string> {
     return this.executeErpAction({ creds, actionId: 'PORTAL_GET_ACADEMIC_RECORD' });
@@ -97,15 +125,15 @@ export const AcademicScraperManager = {
       return activeScrapePromise;
     }
 
-    // 다른 요청인 경우 이전 작업 정리
-    if (activeResolvers.length > 0) {
-      activeResolvers.forEach((r) => r.reject(new Error('새로운 ERP 조회 요청으로 이전 작업이 취소되었습니다.')));
-      activeResolvers = [];
-      if (activeTimeoutTimer) {
-        clearTimeout(activeTimeoutTimer);
-        activeTimeoutTimer = null;
-      }
-      abortComponentScrape?.();
+    // 다른 조회가 진행 중이면 취소하지 않고 새 요청을 거절한다. 취소하면 이미 한 로그인이 버려진다.
+    if (activeScrapePromise) {
+      return Promise.reject(createBusyError());
+    }
+
+    // 직전 조회가 실패했으면 대기 시간이 지날 때까지 학교 서버에 접속하지 않는다.
+    const cooldownRemainingMs = getCooldownRemainingMs();
+    if (cooldownRemainingMs > 0) {
+      return Promise.reject(createCooldownError(cooldownRemainingMs));
     }
 
     activeCreds = creds;
@@ -128,6 +156,7 @@ export const AcademicScraperManager = {
                 lastAlert: '',
               };
               const err = new Error(buildScraperTimeoutMessage(diagnostics));
+              recordScrapeFailure('timeout');
               activeResolvers.forEach((r) => r.reject(err));
               activeResolvers = [];
               activeScrapePromise = null;
@@ -174,6 +203,8 @@ export const AcademicScraperWebView: React.FC = () => {
   const loginBounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastUrlRef = useRef('');
   const lastAlertRef = useRef('');
+  const scrapeStartedAtRef = useRef(0);
+  const erpReachedAtRef = useRef(0);
 
   const resetScraperState = useCallback(() => {
     if (queryInjectTimerRef.current) {
@@ -193,6 +224,8 @@ export const AcademicScraperWebView: React.FC = () => {
     portalReadyInjectedRef.current = false;
     lastUrlRef.current = '';
     lastAlertRef.current = '';
+    scrapeStartedAtRef.current = 0;
+    erpReachedAtRef.current = 0;
     setTargetSource(IDLE_SOURCE);
   }, []);
 
@@ -206,6 +239,7 @@ export const AcademicScraperWebView: React.FC = () => {
     activeScrapePromise = null;
     activeCreds = null;
     activeOptions = null;
+    recordScrapeSuccess();
     resolvers.forEach((r) => r.resolve(result));
 
     resetScraperState();
@@ -221,10 +255,22 @@ export const AcademicScraperWebView: React.FC = () => {
     activeScrapePromise = null;
     activeCreds = null;
     activeOptions = null;
+    // 계정 거부는 대기 시간이 아니라 계정 삭제로 막는다.
+    if (!isPortalGuardError(err)) recordScrapeFailure('error');
     resolvers.forEach((r) => r.reject(err));
 
     resetScraperState();
   }, [resetScraperState]);
+
+  // 포털이 저장된 계정을 거부하면 같은 비밀번호로 다시 로그인하지 않도록 계정을 지운다.
+  // 다음 조회는 계정이 없어서 학교 서버에 접속하지 않고, 유니돔에 다시 로그인해야 새로 저장된다.
+  const finishWithRejectedCredentials = useCallback((reason: string) => {
+    console.warn('[AcademicScraper] Portal rejected stored credentials:', reason);
+    stepRef.current = 'IDLE';
+    PortalSecureStore.clearCredentials()
+      .catch((e) => console.warn('[AcademicScraper] Failed to clear rejected credentials:', e))
+      .finally(() => finishScrapeError(createCredentialsRejectedError()));
+  }, [finishScrapeError]);
 
   useLayoutEffect(() => {
     triggerComponentScrape = (options: ErpActionOptions) => {
@@ -245,6 +291,8 @@ export const AcademicScraperWebView: React.FC = () => {
       portalReadyInjectedRef.current = false;
       lastUrlRef.current = PORTAL_LOGIN_URL;
       lastAlertRef.current = '';
+      scrapeStartedAtRef.current = Date.now();
+      erpReachedAtRef.current = 0;
       console.log('[AcademicScraper] Starting scraper for student:', options.creds?.studentId, 'action:', options.actionId || 'DEFAULT');
       setWebViewKey((key) => key + 1);
       setTargetSource({ uri: PORTAL_LOGIN_URL });
@@ -309,7 +357,9 @@ export const AcademicScraperWebView: React.FC = () => {
         const text = String(msg.message || '');
         lastAlertRef.current = text;
         console.warn('[AcademicScraper] Web alert detected:', text);
-        if (
+        if (stepRef.current === 'LOGIN' && isPortalCredentialRejectionAlert(text)) {
+          finishWithRejectedCredentials(text);
+        } else if (
           isPortalLoginAlertMessage(text) ||
           (stepRef.current === 'LOGIN' && isExtraPortalLoginAlert(text))
         ) {
@@ -317,7 +367,11 @@ export const AcademicScraperWebView: React.FC = () => {
         }
       } else if (msg.type === 'ACADEMIC_RESULT') {
         console.log('[AcademicScraper] Academic data successfully extracted, length:', msg.data?.length);
-        finishScrapeSuccess(msg.data);
+        const loginSsoMs =
+          scrapeStartedAtRef.current && erpReachedAtRef.current
+            ? erpReachedAtRef.current - scrapeStartedAtRef.current
+            : undefined;
+        finishScrapeSuccess(attachLoginTiming(msg.data, loginSsoMs));
       } else if (msg.type === 'ERROR') {
         console.warn('[AcademicScraper] Scraper execution error:', msg.message);
         finishScrapeError(new Error(msg.message || 'ERP 조회 중 오류 발생'));
@@ -325,7 +379,7 @@ export const AcademicScraperWebView: React.FC = () => {
     } catch {
       // Ignored non-json message
     }
-  }, [finishScrapeError, finishScrapeSuccess]);
+  }, [finishScrapeError, finishScrapeSuccess, finishWithRejectedCredentials]);
 
   const onShouldStartLoadWithRequest = useCallback((request: ShouldStartLoadRequest) => {
     const target = request?.url || '';
@@ -354,6 +408,7 @@ export const AcademicScraperWebView: React.FC = () => {
       console.log('[AcademicScraper] ERP session reached. Injecting ERP query script...');
       stepRef.current = 'ERP_QUERY';
       substepRef.current = 'ERP_PAGE_REACHED';
+      erpReachedAtRef.current = Date.now();
       const studentId = credsRef.current?.studentId || '';
       const queryScript = buildHermesSafeErpQueryScript({
         actionId: optionsRef.current?.actionId || 'PORTAL_GET_ACADEMIC_RECORD',
@@ -394,17 +449,17 @@ export const AcademicScraperWebView: React.FC = () => {
         loginBounceTimerRef.current = setTimeout(() => {
           loginBounceTimerRef.current = null;
           if (stepRef.current !== 'LOGIN') return;
-          finishScrapeError(
-            new Error(
-              lastAlertRef.current ||
-                '포털 로그인에 실패했습니다. 포털 아이디와 비밀번호를 다시 확인해주세요.'
-            )
-          );
+          // 알림 없이 로그인 페이지로 되돌아오면 포털이 학번·비밀번호를 받아들이지 않은 것이다.
+          if (!lastAlertRef.current || isPortalCredentialRejectionAlert(lastAlertRef.current)) {
+            finishWithRejectedCredentials(lastAlertRef.current || 'LOGIN_BOUNCED');
+            return;
+          }
+          finishScrapeError(new Error(lastAlertRef.current));
         }, 1200);
       }
     }
     return true;
-  }, [finishScrapeError]);
+  }, [finishScrapeError, finishWithRejectedCredentials]);
 
   const handleLoadEnd = useCallback((syntheticEvent?: any) => {
     if (stepRef.current === 'IDLE' || !credsRef.current) return;

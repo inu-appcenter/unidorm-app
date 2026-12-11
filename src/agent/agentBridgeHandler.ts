@@ -106,7 +106,11 @@ export async function handleAgentBridgeMessage(
         sendWrappedResponse({
           type: 'fetchAcademicInfoResult',
           success: result.success,
-          data: result.rawSsv ? { rawSsv: result.rawSsv } : undefined,
+          data: result.rawSsv
+            ? { rawSsv: result.rawSsv }
+            : result.retryAfterSec !== undefined
+              ? { retryAfterSec: result.retryAfterSec }
+              : undefined,
           errorCode: result.errorCode,
           errorMessage: result.errorMessage,
         });

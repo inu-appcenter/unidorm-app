@@ -36,6 +36,36 @@ there for which files and the commit it was copied from).
 - The bridge source must compile under **both** consumers' strict tsconfig
   (e.g. the web's `noUnusedLocals`).
 
+# School server requests (portal / ERP)
+
+The hidden scraper (`src/agent/AcademicScraperWebView.tsx`) signs in to the INU
+portal with the student's own account and then calls ERP APIs. Every lookup is a
+real portal login plus ERP traffic on a school server we do not run, and repeated
+logins with a wrong password can lock the student's portal account. Keep these
+rules when touching `src/agent/` or adding a lookup:
+
+- **Only on a user action.** No polling, no lookups on app start or on a timer.
+- **Rejected password → delete it.** When the portal rejects the login during the
+  LOGIN step, the stored credentials are cleared and the result is
+  `PORTAL_CREDENTIALS_REJECTED`. The next lookup fails with `AUTH_REQUIRED` /
+  `NO_CREDENTIALS` without contacting the school. Credentials are saved only by
+  the web's UNIDorm login (the server checks them against the portal first).
+- **Wait after a failure.** `src/agent/portalRequestGuard.ts`: 30 s → 60 s → 120 s
+  after consecutive failures, at least 60 s after a timeout, reset on success.
+  Lookups during the wait return `PORTAL_COOLDOWN` with `retryAfterSec` and do
+  not open the WebView.
+- **One lookup at a time.** A new lookup while another is running returns
+  `PORTAL_BUSY`; the running one is never cancelled (its login would be wasted).
+  The same student and action share the in-flight promise.
+- **ERP requests in sequence.** `ERP_MAX_CONCURRENCY = 1` in
+  `src/agent/hermesSafeScraperScripts.ts`: the next request goes out when the
+  previous one answers, with no sleep. Stop the rest on a 10 s timeout, 5xx,
+  401/403 or an HTML login page. Raise it to 2 only if the `erp_total_ms`
+  Mixpanel numbers show issuance getting more than ~3 s slower.
+- **Count requests before wiring a new lookup.** The timetable/grade path
+  (7 requests) exists but no screen calls it yet; check its cost first.
+- Never test against real student accounts.
+
 # Android widget renderer — git submodule, npm-published OSS package
 
 `expo-widgets-glance` (Android/Jetpack Glance renderer for `expo-widgets` home

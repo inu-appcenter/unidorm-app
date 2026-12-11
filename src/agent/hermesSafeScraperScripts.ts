@@ -73,6 +73,17 @@ export const HERMES_SAFE_PORTAL_READY_SCRIPT = `(function() {
   }
 })(); true;`;
 
+/**
+ * 학생 한 명이 학교 ERP에 동시에 보내는 조회 요청 수.
+ * 앞 요청의 응답이 오면 바로 다음 요청을 보내므로, 학교 서버가 느리면 그만큼 천천히 보낸다.
+ * 사생증 발급 시간이 크게 늘면 2까지만 올린다.
+ */
+export const ERP_MAX_CONCURRENCY = 1;
+/** ERP 요청 하나를 기다리는 최대 시간. 넘으면 학교 서버가 힘든 것으로 보고 남은 요청을 멈춘다. */
+export const ERP_REQUEST_TIMEOUT_MS = 10_000;
+export const ERP_STOPPED_MESSAGE =
+  '학교 서버 응답이 원활하지 않아 조회를 멈췄어요. 잠시 후 다시 시도해 주세요.';
+
 export function buildHermesSafeErpQueryScript(params: {
   actionId: string;
   studentId: string;
@@ -81,7 +92,93 @@ export function buildHermesSafeErpQueryScript(params: {
   const serializedParams = JSON.stringify(params);
 
   return `(function() {
+  var ERP_MAX_CONCURRENCY = ${ERP_MAX_CONCURRENCY};
+  var ERP_REQUEST_TIMEOUT_MS = ${ERP_REQUEST_TIMEOUT_MS};
+  var ERP_STOPPED_MESSAGE = ${JSON.stringify(ERP_STOPPED_MESSAGE)};
+
   async function executeErpQueryInPage(params) {
+    var erpStartedAt = Date.now();
+    var timingRequests = [];
+
+    // 학교 서버가 힘들거나 세션이 끊겼다는 신호: 응답 없음(시간 초과·네트워크), 5xx,
+    // 401·403, 데이터 대신 로그인 화면(HTML)이 돌아온 경우. 정상적인 "데이터 없음"은 해당하지 않는다.
+    var detectStopReason = function(res) {
+      if (!res || res.status === 0) return res && res.aborted ? 'timeout' : 'network';
+      if (res.status >= 500 || res.status === 401 || res.status === 403) return 'http_' + res.status;
+      var head = String(res.text || '').slice(0, 300).toLowerCase();
+      if (head.indexOf('ssv') !== 0 && (head.indexOf('<html') >= 0 || head.indexOf('<!doctype') >= 0)) return 'session';
+      return '';
+    };
+
+    var timedRequest = function(key, url, options) {
+      var startedAt = Date.now();
+      var opts = Object.assign({}, options);
+      var controller = typeof AbortController === 'function' ? new AbortController() : null;
+      var timer = null;
+      if (controller) {
+        opts.signal = controller.signal;
+        timer = setTimeout(function() { controller.abort(); }, ERP_REQUEST_TIMEOUT_MS);
+      }
+      return fetch(url, opts)
+        .then(function(r) {
+          return r.text().then(function(t) { return { status: r.status, text: t }; });
+        })
+        .catch(function(err) {
+          return { status: 0, text: '', aborted: !!(err && err.name === 'AbortError') };
+        })
+        .then(function(res) {
+          if (timer) clearTimeout(timer);
+          timingRequests.push({ key: key, ms: Date.now() - startedAt, status: res.status });
+          return res;
+        });
+    };
+
+    // 요청을 한꺼번에 보내지 않고, 최대 ERP_MAX_CONCURRENCY개만 걸어 둔 채 앞 응답이 오면 다음 것을 보낸다.
+    // 멈춤 신호가 오면 남은 요청은 보내지 않는다.
+    var runErpRequests = async function(items) {
+      var results = {};
+      var stopReason = '';
+      var nextIndex = 0;
+      var worker = async function() {
+        while (!stopReason && nextIndex < items.length) {
+          var item = items[nextIndex];
+          nextIndex += 1;
+          var res = await timedRequest(item.key, item.url, item.options);
+          var reason = detectStopReason(res);
+          if (reason) {
+            stopReason = item.key + ':' + reason;
+          } else {
+            results[item.key] = res.text;
+          }
+        }
+      };
+      var workers = [];
+      for (var w = 0; w < Math.max(1, ERP_MAX_CONCURRENCY); w += 1) workers.push(worker());
+      await Promise.all(workers);
+      var skipped = [];
+      items.forEach(function(item) {
+        if (!Object.prototype.hasOwnProperty.call(results, item.key)) {
+          skipped.push(item.key);
+          results[item.key] = '';
+        }
+      });
+      return {
+        results: results,
+        stopReason: stopReason,
+        skipped: skipped,
+        firstFailed: items.length > 0 && skipped.indexOf(items[0].key) >= 0
+      };
+    };
+
+    var buildTimings = function(run) {
+      var timings = { erpTotalMs: Date.now() - erpStartedAt, requests: timingRequests };
+      if (run && run.stopReason) {
+        timings.stoppedEarly = run.stopReason;
+        timings.skipped = run.skipped;
+      }
+      return timings;
+    };
+
     try {
       var win = window;
       var metadata = win.__erpMetadata || {};
@@ -158,32 +255,32 @@ export function buildHermesSafeErpQueryScript(params: {
             });
           } catch (e) {}
 
-          var resultMap = {};
-          var fetchPromises = target.batchRequests.map(function(item) {
-            var reqBody = base + (item.body || '');
+          // 웹이 보낸 순서(화면에 꼭 필요한 것부터)대로 보낸다.
+          var batchRun = await runErpRequests(target.batchRequests.map(function(item) {
             var reqUrl = item.url;
             var itemMenuId = item.menuId || targetMenuId;
             var itemPgmId = item.pgmId || targetPgmId;
             if (reqUrl.indexOf('?') < 0 && itemMenuId) {
               reqUrl += '?menuId=' + itemMenuId + '&pgmId=' + itemPgmId;
             }
-            return fetch(reqUrl, {
-              method: item.method || 'POST',
-              credentials: 'include',
-              headers: {
-                'Content-Type': 'text/plain; charset=UTF-8',
-                REQFOUNDATAION: 'nexacro'
-              },
-              body: reqBody
-            }).then(function(r) {
-              return r.text();
-            }).then(function(text2) {
-              resultMap[item.key] = text2;
-            }).catch(function() {
-              resultMap[item.key] = '';
-            });
-          });
-          await Promise.all(fetchPromises);
+            return {
+              key: item.key,
+              url: reqUrl,
+              options: {
+                method: item.method || 'POST',
+                credentials: 'include',
+                headers: {
+                  'Content-Type': 'text/plain; charset=UTF-8',
+                  REQFOUNDATAION: 'nexacro'
+                },
+                body: base + (item.body || '')
+              }
+            };
+          }));
+          if (batchRun.firstFailed) {
+            return { ok: false, message: ERP_STOPPED_MESSAGE };
+          }
+          var resultMap = batchRun.results;
           return {
             ok: true,
             data: JSON.stringify(
@@ -194,7 +291,8 @@ export function buildHermesSafeErpQueryScript(params: {
                   tmGbn: currentTmGbn,
                   ssv: resultMap.mainInfo || resultMap.timetableSsv || resultMap.ssv || ''
                 },
-                resultMap
+                resultMap,
+                { timings: buildTimings(batchRun) }
               )
             )
           };
@@ -215,22 +313,28 @@ export function buildHermesSafeErpQueryScript(params: {
           };
         };
 
-        var results = await Promise.all([
-          fetch('/uni/sreg/TsimCtr/findTlsnAplyDetaCtntList.do?menuId=' + menuId + '&pgmId=' + pgmId, postOpts(bodyCond02)).catch(function() { return null; }),
-          fetch('/uni/sreg/TsimCtr/findTmClsfMrksList.do?menuId=' + menuId + '&pgmId=' + pgmId, postOpts(bodyCond)).catch(function() { return null; }),
-          fetch('/uni/sreg/TsimCtr/findScClsfMrksList.do?menuId=' + menuId + '&pgmId=' + pgmId, postOpts(bodyCond02All)).catch(function() { return null; }),
-          fetch('/uni/sreg/TsimCtr/findCptnGbnClsfMrksOne.do?menuId=' + menuId + '&pgmId=' + pgmId, postOpts(bodyCond)).catch(function() { return null; }),
-          fetch('/uni/sreg/TsimCtr/findTmCntOne.do?menuId=' + menuId + '&pgmId=' + pgmId, postOpts(bodyCond)).catch(function() { return null; }),
-          fetch('/uni/sreg/TsimCtr/findScalCtntList.do?menuId=' + menuId + '&pgmId=' + pgmId, postOpts(bodyCond)).catch(function() { return null; }),
-          fetch('/uni/sreg/TsimCtr/findSustGrdtCtntList.do?menuId=' + menuId + '&pgmId=' + pgmId, postOpts(bodyCond)).catch(function() { return null; })
+        var tsimUrl = function(path) {
+          return '/uni/sreg/TsimCtr/' + path + '?menuId=' + menuId + '&pgmId=' + pgmId;
+        };
+        var reportRun = await runErpRequests([
+          { key: 'timetable', url: tsimUrl('findTlsnAplyDetaCtntList.do'), options: postOpts(bodyCond02) },
+          { key: 'semesterGrades', url: tsimUrl('findTmClsfMrksList.do'), options: postOpts(bodyCond) },
+          { key: 'courseGrades', url: tsimUrl('findScClsfMrksList.do'), options: postOpts(bodyCond02All) },
+          { key: 'creditSummary', url: tsimUrl('findCptnGbnClsfMrksOne.do'), options: postOpts(bodyCond) },
+          { key: 'semesterCount', url: tsimUrl('findTmCntOne.do'), options: postOpts(bodyCond) },
+          { key: 'scholarship', url: tsimUrl('findScalCtntList.do'), options: postOpts(bodyCond) },
+          { key: 'graduation', url: tsimUrl('findSustGrdtCtntList.do'), options: postOpts(bodyCond) }
         ]);
-        var textTimetable = results[0] ? await results[0].text() : '';
-        var textTmMrks = results[1] ? await results[1].text() : '';
-        var textScMrks = results[2] ? await results[2].text() : '';
-        var textCptn = results[3] ? await results[3].text() : '';
-        var textTmCnt = results[4] ? await results[4].text() : '';
-        var textScal = results[5] ? await results[5].text() : '';
-        var textGrdt = results[6] ? await results[6].text() : '';
+        if (reportRun.firstFailed) {
+          return { ok: false, message: ERP_STOPPED_MESSAGE };
+        }
+        var textTimetable = reportRun.results.timetable;
+        var textTmMrks = reportRun.results.semesterGrades;
+        var textScMrks = reportRun.results.courseGrades;
+        var textCptn = reportRun.results.creditSummary;
+        var textTmCnt = reportRun.results.semesterCount;
+        var textScal = reportRun.results.scholarship;
+        var textGrdt = reportRun.results.graduation;
 
         return {
           ok: true,
@@ -245,7 +349,8 @@ export function buildHermesSafeErpQueryScript(params: {
             scholarshipSsv: textScal,
             graduationSsv: textGrdt,
             yy: currentYy,
-            tmGbn: currentTmGbn
+            tmGbn: currentTmGbn,
+            timings: buildTimings(reportRun)
           })
         };
       }
@@ -319,7 +424,8 @@ export function buildHermesSafeErpQueryScript(params: {
           actionId: actionId,
           ssv: text,
           commonCodes: commonCodes,
-          departments: departments
+          departments: departments,
+          timings: buildTimings(null)
         })
       };
     } catch (err) {
