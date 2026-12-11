@@ -13,7 +13,6 @@ workflows:
         - ios_signing
       vars:
         APP_VARIANT: "development"
-        EXPO_PUBLIC_ROOT_URL: "https://unidorm-test.pages.dev"
         BUNDLE_ID: "com.inuappcenter.unidorm.dev"
     scripts:
       - name: 서브모듈 초기화
@@ -24,9 +23,9 @@ workflows:
         script: |
           npm ci
 
-      - name: 환경 변수 및 포털 URL 설정
+      # 웹뷰 주소는 앱의 번들 ID로 정해진다(src/webview/rootUrl.ts). 여기서는 캐시만 비운다.
+      - name: Metro 캐시 정리
         script: |
-          echo "EXPO_PUBLIC_ROOT_URL=$EXPO_PUBLIC_ROOT_URL" > .env.local
           rm -rf "$(node -p 'require("os").tmpdir()')"/metro-*
 
       - name: Firebase 설정 파일(GoogleService-Info-Dev.plist) 생성
@@ -137,7 +136,6 @@ workflows:
         - ios_signing
       vars:
         APP_VARIANT: "production"
-        EXPO_PUBLIC_ROOT_URL: "https://unidorm.inuappcenter.kr"
         BUNDLE_ID: "com.inuappcenter.unidorm"
     scripts:
       - name: 서브모듈 초기화
@@ -148,9 +146,9 @@ workflows:
         script: |
           npm ci
 
-      - name: 환경 변수 및 포털 URL 설정
+      # 웹뷰 주소는 앱의 번들 ID로 정해진다(src/webview/rootUrl.ts). 여기서는 캐시만 비운다.
+      - name: Metro 캐시 정리
         script: |
-          echo "EXPO_PUBLIC_ROOT_URL=$EXPO_PUBLIC_ROOT_URL" > .env.local
           rm -rf "$(node -p 'require("os").tmpdir()')"/metro-*
 
       - name: Firebase 설정 파일(GoogleService-Info.plist) 생성
@@ -260,7 +258,6 @@ workflows:
         - ios_signing
       vars:
         APP_VARIANT: "development"
-        EXPO_PUBLIC_ROOT_URL: "https://unidorm-test.pages.dev"
         BUNDLE_ID: "com.inuappcenter.unidorm.dev"
     scripts:
       - name: 서브모듈 초기화
@@ -271,9 +268,9 @@ workflows:
         script: |
           npm ci
 
-      - name: 환경 변수 및 포털 URL 설정
+      # 웹뷰 주소는 앱의 번들 ID로 정해진다(src/webview/rootUrl.ts). 여기서는 캐시만 비운다.
+      - name: Metro 캐시 정리
         script: |
-          echo "EXPO_PUBLIC_ROOT_URL=$EXPO_PUBLIC_ROOT_URL" > .env.local
           rm -rf "$(node -p 'require("os").tmpdir()')"/metro-*
 
       - name: Firebase 설정 파일(GoogleService-Info-Dev.plist) 생성

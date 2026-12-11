@@ -36,6 +36,36 @@ there for which files and the commit it was copied from).
 - The bridge source must compile under **both** consumers' strict tsconfig
   (e.g. the web's `noUnusedLocals`).
 
+# School server requests (portal / ERP)
+
+The hidden scraper (`src/agent/AcademicScraperWebView.tsx`) signs in to the INU
+portal with the student's own account and then calls ERP APIs. Every lookup is a
+real portal login plus ERP traffic on a school server we do not run, and repeated
+logins with a wrong password can lock the student's portal account. Keep these
+rules when touching `src/agent/` or adding a lookup:
+
+- **Only on a user action.** No polling, no lookups on app start or on a timer.
+- **Rejected password → delete it.** When the portal rejects the login during the
+  LOGIN step, the stored credentials are cleared and the result is
+  `PORTAL_CREDENTIALS_REJECTED`. The next lookup fails with `AUTH_REQUIRED` /
+  `NO_CREDENTIALS` without contacting the school. Credentials are saved only by
+  the web's UNIDorm login (the server checks them against the portal first).
+- **Wait after a failure.** `src/agent/portalRequestGuard.ts`: 30 s → 60 s → 120 s
+  after consecutive failures, at least 60 s after a timeout, reset on success.
+  Lookups during the wait return `PORTAL_COOLDOWN` with `retryAfterSec` and do
+  not open the WebView.
+- **One lookup at a time.** A new lookup while another is running returns
+  `PORTAL_BUSY`; the running one is never cancelled (its login would be wasted).
+  The same student and action share the in-flight promise.
+- **ERP requests in sequence.** `ERP_MAX_CONCURRENCY = 1` in
+  `src/agent/hermesSafeScraperScripts.ts`: the next request goes out when the
+  previous one answers, with no sleep. Stop the rest on a 10 s timeout, 5xx,
+  401/403 or an HTML login page. Raise it to 2 only if the `erp_total_ms`
+  Mixpanel numbers show issuance getting more than ~3 s slower.
+- **Count requests before wiring a new lookup.** The timetable/grade path
+  (7 requests) exists but no screen calls it yet; check its cost first.
+- Never test against real student accounts.
+
 # Android widget renderer — git submodule, npm-published OSS package
 
 `expo-widgets-glance` (Android/Jetpack Glance renderer for `expo-widgets` home
@@ -68,9 +98,28 @@ version range (`"^0.1.0"`) and drop the submodule — no reason to keep both.
   app — they're UniDorm-specific, unlike the renderer itself.
 
 
+# WebView root URL — decided by the installed app, not the bundle
+
+`ROOT_URL` (`src/webview/constants.ts` → `src/webview/rootUrl.ts`) is resolved at
+run time from the **native application ID** (`ExpoApplication.applicationId`):
+`com.hjunieee.inudormitory.dev` / `com.inuappcenter.unidorm.dev` load
+`https://unidorm-test.pages.dev`, every other ID loads `https://unidorm.inuappcenter.kr`.
+Every bundle contains both URLs; that is expected.
+
+- Never derive it from `Constants.expoConfig` (comes from the OTA manifest) or from
+  `EXPO_PUBLIC_*` in release code. `EXPO_PUBLIC_ROOT_URL` is honored only in `__DEV__`
+  bundles (local override via `.env.local`), so do not put it in `.env`.
+- Binaries built before `expo-application` was added have no `ExpoApplication`
+  module. On those, the root URL follows the native EAS Update channel
+  (`ExpoUpdates.channel`: `development` → test, `production` → production). Both
+  modules are looked up with `requireOptionalNativeModule`; never `import` from
+  `expo-application` (it throws at import time on such binaries).
+- Adding a dev variant means updating `DEV_APPLICATION_IDS` (a test checks it
+  against `app.config.js`).
+
 # Android Build Guidelines (Production vs Development)
 
-**DO NOT** manually invoke Gradle or leave raw `.env.local` files in the repository. Doing so can cause bundle cache pollution where development URLs (`unidorm-test.pages.dev`) leak into production binaries.
+**DO NOT** manually invoke Gradle. The build script prebuilds with the right `APP_VARIANT`, which sets the application ID and therefore the portal.
 
 Always use the automated build scripts:
 
@@ -79,15 +128,39 @@ Always use the automated build scripts:
   npm run build:android:prod
   ```
   - Automatically ensures `.env.local` is purged.
-  - Injects `unidorm.jks` release keystore credentials.
-  - Clears stale Metro/JS bundle assets to avoid URL caching.
+  - Injects `unidorm.jks` release keystore credentials from environment variables or the
+    git-ignored `.android-release.env.local` (`ANDROID_RELEASE_STORE_PASSWORD`,
+    `ANDROID_RELEASE_KEY_ALIAS`, `ANDROID_RELEASE_KEY_PASSWORD`). Never put these values
+    in tracked files: this repository is public.
   - Builds both `unidorm-prod.aab` and `unidorm-prod.apk`.
-  - **Self-Verification Assertion**: Automatically scans the compiled bundle to ensure NO development URLs (`unidorm-test.pages.dev`) are present, failing the build immediately if violated.
+  - **Self-Verification Assertion**: checks the compiled bundle picks the portal at run time (contains both portal URLs and the `ExpoApplication` lookup), failing the build otherwise.
 
 - **Development Standalone Build (APK)**:
   ```bash
   npm run build:android:dev
   ```
-  - Sets `APP_VARIANT=development` (Application ID: `com.hjunieee.inudormitory.dev`, Dev badge icon).
-  - Temporarily wires `EXPO_PUBLIC_ROOT_URL=https://unidorm-test.pages.dev`.
-  - Cleans up `.env.local` automatically upon build completion so it never pollutes future production builds.
+  - Sets `APP_VARIANT=development` (Application ID: `com.hjunieee.inudormitory.dev`, Dev badge icon), which makes the app load `unidorm-test.pages.dev`.
+
+# OTA (EAS Update) Publishing
+
+**DO NOT** run `eas update` directly. Always use the scripts:
+
+```bash
+npm run ota:prod                       # production channel
+npm run ota:dev                        # development channel ("유니돔 Dev" builds)
+npm run ota:prod -- --dry-run          # build + verify only, publish nothing
+npm run ota:prod -- --message "..."    # default message: last commit subject (short hash)
+```
+
+`scripts/publish-ota.js` exists because plain `eas update` can ship the wrong bundle:
+
+- The root URL no longer depends on the bundle (see above), but `APP_VARIANT` still
+  shapes the update manifest (`Constants.expoConfig`: scheme, bundle IDs), so the script
+  sets it per channel.
+- Metro's transform cache is reused even when env vars change (on 2026-12-10 it left
+  the test URL in a production bundle, back when the URL was inlined). The script
+  always exports with `--clear`.
+- It checks both `.hbc` bundles pick the portal at run time, then publishes exactly
+  that output with `--skip-bundler`.
+- It refuses to run with uncommitted changes (`--allow-dirty` to override for
+  development-channel tests) or a leftover `.env.local`.

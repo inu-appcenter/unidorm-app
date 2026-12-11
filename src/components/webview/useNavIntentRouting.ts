@@ -3,6 +3,7 @@ import { useShareIntentContext } from "expo-share-intent";
 import * as WebBrowser from "expo-web-browser";
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 
+import { deferLaunchApply } from "../../native/otaUpdate";
 import type { NavIntent } from "../../push/messaging";
 import { resolveGradeShareIntent } from "../../share/gradeShareIntent";
 import { openSubPageDepth } from "../../webview/subPageStack";
@@ -75,6 +76,9 @@ export function useNavIntentRouting({
 
   const handleNavIntent = useCallback(
     (intent: NavIntent) => {
+      // Launched by a notification tap or a share: an OTA restart now would
+      // drop this one-shot intent. No-op once the splash is gone.
+      deferLaunchApply();
       notifyNotificationOpened(intent);
       if (intent.kind === "external") {
         WebBrowser.openBrowserAsync(intent.url).catch(() => {});

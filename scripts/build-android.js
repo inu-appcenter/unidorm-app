@@ -7,7 +7,8 @@
  *   npm run build:android:dev   # 개발용 Standalone APK 생성 ("유니돔 Dev", dev 패키지 및 아이콘)
  */
 
-const { execSync, spawnSync } = require('child_process');
+/* global __dirname */
+const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -15,6 +16,48 @@ const rootDir = path.resolve(__dirname, '..');
 const parentDir = path.resolve(rootDir, '..');
 const androidDir = path.resolve(rootDir, 'android');
 const envLocalPath = path.resolve(rootDir, '.env.local');
+
+const releaseSigningEnvPath = path.resolve(rootDir, '.android-release.env.local');
+const RELEASE_SIGNING_KEYS = [
+  'ANDROID_RELEASE_STORE_PASSWORD',
+  'ANDROID_RELEASE_KEY_ALIAS',
+  'ANDROID_RELEASE_KEY_PASSWORD',
+];
+
+/**
+ * 릴리스 서명 값은 저장소에 두지 않는다. 환경 변수가 있으면 그 값을, 없으면
+ * git이 무시하는 `.android-release.env.local`(KEY=VALUE 줄)의 값을 쓴다.
+ * scripts/android-release.sh 와 같은 파일을 읽는다.
+ */
+function loadReleaseSigningEnv(baseEnv) {
+  const fromFile = {};
+  if (fs.existsSync(releaseSigningEnvPath)) {
+    for (const rawLine of fs.readFileSync(releaseSigningEnvPath, 'utf8').split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq).replace(/^export\s+/, '').trim();
+      const value = line.slice(eq + 1).trim().replace(/^(['"])(.*)\1$/, '$2');
+      fromFile[key] = value;
+    }
+  }
+
+  const resolved = {};
+  const missing = [];
+  for (const key of RELEASE_SIGNING_KEYS) {
+    const value = baseEnv[key] || fromFile[key];
+    if (value) resolved[key] = value;
+    else missing.push(key);
+  }
+  if (missing.length > 0) {
+    throw new Error(
+      `릴리스 서명 값이 없습니다: ${missing.join(', ')}\n` +
+        `${releaseSigningEnvPath} 에 KEY=VALUE 형식으로 적거나 환경 변수로 넘겨 주세요.`,
+    );
+  }
+  return resolved;
+}
 
 const isProd = process.argv.includes('--prod');
 const isDev = process.argv.includes('--dev');
@@ -34,28 +77,22 @@ if (fs.existsSync(envLocalPath)) {
 }
 
 // 2. 모드별 환경 구성
+// 웹뷰 주소는 앱 ID로 정해지므로(src/webview/rootUrl.ts) APP_VARIANT만 맞추면 된다.
+// dev 변형(com.hjunieee.inudormitory.dev)은 unidorm-test.pages.dev, 운영은 unidorm.inuappcenter.kr.
 const env = { ...process.env };
 env.APP_VARIANT = isProd ? 'production' : 'development';
-env.EXPO_PUBLIC_ROOT_URL = isProd
-  ? 'https://unidorm.inuappcenter.kr'
-  : 'https://unidorm-test.pages.dev';
-
-if (isDev) {
-  fs.writeFileSync(envLocalPath, `EXPO_PUBLIC_ROOT_URL=${env.EXPO_PUBLIC_ROOT_URL}\n`, 'utf8');
-}
+delete env.EXPO_PUBLIC_ROOT_URL;
 
 if (isProd) {
-  console.log('🔒 [2/5] 프로덕션 환경 설정 (URL: unidorm.inuappcenter.kr)');
+  console.log('🔒 [2/5] 프로덕션 환경 설정 (패키지: com.hjunieee.inudormitory)');
   const keystorePath = path.resolve(parentDir, 'unidorm.jks');
   if (!fs.existsSync(keystorePath)) {
     throw new Error(`릴리스 키스토어를 찾을 수 없습니다: ${keystorePath}`);
   }
   env.ANDROID_RELEASE_STORE_FILE = keystorePath;
-  env.ANDROID_RELEASE_STORE_PASSWORD = '17b7ca49d13038a7170c58b5c7137a03';
-  env.ANDROID_RELEASE_KEY_ALIAS = '1e5c58c595feae1422690fea41ebdda5';
-  env.ANDROID_RELEASE_KEY_PASSWORD = 'db50705bb2c9227e0388fd6016ed85d3';
+  Object.assign(env, loadReleaseSigningEnv(env));
 } else {
-  console.log('🧪 [2/5] 개발 환경 설정 (URL: unidorm-test.pages.dev, App Name: 유니돔 Dev)');
+  console.log('🧪 [2/5] 개발 환경 설정 (패키지: com.hjunieee.inudormitory.dev, App Name: 유니돔 Dev)');
 }
 
 try {
@@ -112,27 +149,24 @@ try {
     throw new Error(`Gradle 빌드 실패 (종료 코드: ${buildResult.status})`);
   }
 
-  // 5. 번들 무결성 사후 검증
+  // 5. 번들 무결성 사후 검증: 웹뷰 주소를 실행 중에 앱 ID로 고르는 번들인지 확인한다.
+  // (두 주소가 모두 들어 있는 것이 정상이다. 어느 쪽을 띄울지는 설치된 앱이 정한다.)
   console.log('🔍 [5/5] 번들 무결성 사후 검증 (Sanity Assertion)...');
   const bundleAssetsDir = path.resolve(androidDir, 'app/build/generated/assets/react/release');
   const bundleFile = path.resolve(bundleAssetsDir, 'index.android.bundle');
   if (fs.existsSync(bundleFile)) {
-    const bundleContent = fs.readFileSync(bundleFile, 'utf8');
-    if (isProd) {
-      if (bundleContent.includes('https://unidorm-test.pages.dev')) {
-        throw new Error('❌ [치명적 결함] 프로덕션 번들에 테스트 URL이 포함되어 있습니다!');
-      }
-      if (!bundleContent.includes('https://unidorm.inuappcenter.kr')) {
-        throw new Error('❌ [치명적 결함] 프로덕션 번들에 운영 URL이 누락되었습니다!');
-      }
-      console.log('   ✅ 프로덕션 URL 검증 통과');
-    } else {
-      if (!bundleContent.includes('https://unidorm-test.pages.dev')) {
-        console.warn('   ⚠️ [경고] 개발용 번들에 https://unidorm-test.pages.dev가 감지되지 않았습니다.');
-      } else {
-        console.log('   ✅ 개발 테스트 URL(https://unidorm-test.pages.dev) 번들링 확인');
-      }
+    const bundleContent = fs.readFileSync(bundleFile).toString('latin1');
+    const missing = [
+      'ExpoApplication',
+      'https://unidorm.inuappcenter.kr',
+      'https://unidorm-test.pages.dev',
+    ].filter((marker) => !bundleContent.includes(marker));
+    if (missing.length > 0) {
+      throw new Error(`❌ [치명적 결함] 번들에 ${missing.join(', ')}이 없습니다. 웹뷰 주소를 앱 ID로 고르지 못합니다.`);
     }
+    console.log('   ✅ 웹뷰 주소를 앱 ID로 고르는 번들 확인');
+  } else {
+    console.warn(`   ⚠️ [경고] 번들을 찾지 못해 검증을 건너뜁니다: ${bundleFile}`);
   }
 
   // 6. 산출물 복사
@@ -152,8 +186,9 @@ try {
   }
 
 } finally {
+  // 빌드 도중 누가 만들었더라도 다음 빌드에 남지 않게 한다.
   if (fs.existsSync(envLocalPath)) {
     fs.unlinkSync(envLocalPath);
-    console.log('🧹 임시 .env.local 파일 자동 정리 완료');
+    console.log('🧹 .env.local 파일 정리 완료');
   }
 }

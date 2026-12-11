@@ -3,6 +3,8 @@
  *
  * 사용자에게 묻지 않고 새 번들을 받아 적용한다. 적용 시점만 고른다.
  *  - 실행 직후, 스플래시가 떠 있는 동안 받아지면 스플래시에 진행 문구를 띄우고 바로 다시 시작한다.
+ *    실행 직후의 확인·다운로드는 expo-updates 네이티브가 스스로 하므로(checkAutomatically 기본값
+ *    ON_LOAD) JS는 그 진행 상태를 따라가기만 한다(followNativeStartup).
  *  - 늦게 받아지면 사용 중에는 건드리지 않고, 앱이 백그라운드에 오래(RESUME_APPLY_MIN_BACKGROUND_MS)
  *    있다가 돌아올 때 다시 시작한다. 짧은 이탈은 건드리지 않는다: Android는 파일 선택 창·카메라·
  *    권한 요청 창이 떠도 background가 되므로, 사진을 첨부하고 돌아온 순간 쓰던 글이 날아갈 수 있다.
@@ -26,7 +28,7 @@ import type {
 } from '../../packages/unidorm-bridge/src/messages';
 import { SPLASH_BACKGROUND } from '../theme';
 
-/** 실행 후 이 시간 안에 업데이트를 찾아야 스플래시를 붙잡고 바로 적용한다. */
+/** 실행 후 이 시간까지는 업데이트 확인이 끝나기를 기다리며 스플래시를 붙잡는다. */
 export const LAUNCH_HOLD_WINDOW_MS = 3000;
 /** 스플래시를 붙잡고 다운로드를 기다리는 최대 시간. 넘기면 스플래시를 풀고 다음 복귀 때 적용한다. */
 export const LAUNCH_DOWNLOAD_BUDGET_MS = 8000;
@@ -87,6 +89,11 @@ let started = false;
 let launchedAt = 0;
 let lastCheckAt = 0;
 let readyUpdate: ReadyUpdate | null = null;
+let nativeStateSub: { remove: () => void } | null = null;
+/** 직전 실행에서 적용하지 못한 업데이트. 실행 직후 다시 걸면 재시작이 반복될 수 있어 건너뛴다. */
+let failedApplyUpdateId: string | null = null;
+/** 이번 실행에서는 실행 직후 적용을 하지 않는다(알림·공유로 켠 경우). */
+let launchApplyDeferred = false;
 let releaseSplashTimer: ReturnType<typeof setTimeout> | null = null;
 /** 마지막으로 background가 된 시각. 포그라운드에 있으면 null. */
 let backgroundedAt: number | null = null;
@@ -130,6 +137,17 @@ export function useOtaSnapshot(): OtaSnapshot {
 /** 실행 화면이 걷혔다. 붙잡고 있던 스플래시도 놓는다. */
 export function markLaunchRevealed(): void {
   setSnapshot({ launchRevealed: true, holdingSplash: false });
+}
+
+/**
+ * 알림이나 공유로 앱을 켰다. 그 정보는 한 번 읽으면 사라져서, 바로 다시 시작하면 열려던 화면 대신
+ * 홈이 뜬다. 업데이트는 받아만 두고 다음 복귀나 다음 실행 때 적용한다.
+ */
+export function deferLaunchApply(): void {
+  if (snapshot.launchRevealed || snapshot.phase === 'applying') return;
+  launchApplyDeferred = true;
+  clearReleaseSplashTimer();
+  setSnapshot({ holdingSplash: false });
 }
 
 /** 완료 토스트를 띄웠다. */
@@ -191,7 +209,9 @@ function isOtaSupported(): boolean {
 }
 
 function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
+  // 네이티브 상태에 담긴 오류는 Error가 아니라 { message } 객체로 온다.
+  const message = (error as { message?: unknown } | null | undefined)?.message;
+  if (typeof message === 'string') return message;
   return String(error ?? 'unknown');
 }
 
@@ -248,6 +268,7 @@ async function reconcileLaunch(): Promise<void> {
       });
       setSnapshot({ justUpdated: true });
     } else {
+      failedApplyUpdateId = pending.toUpdateId;
       emitEvent('apply_failed', {
         from_update_id: pending.fromUpdateId,
         to_update_id: pending.toUpdateId,
@@ -278,6 +299,109 @@ async function reconcileLaunch(): Promise<void> {
     });
     setSnapshot({ justUpdated: true });
   }
+}
+
+/** 스플래시를 ms 동안 붙잡는다. 이미 걷혔거나 적용을 미룬 실행이면 붙잡지 않는다. */
+function holdSplashFor(ms: number): void {
+  clearReleaseSplashTimer();
+  if (snapshot.launchRevealed || launchApplyDeferred || ms <= 0) {
+    setSnapshot({ holdingSplash: false });
+    return;
+  }
+  setSnapshot({ holdingSplash: true });
+  releaseSplashTimer = setTimeout(() => {
+    releaseSplashTimer = null;
+    setSnapshot({ holdingSplash: false });
+  }, ms);
+}
+
+/**
+ * 실행 직후 expo-updates 네이티브가 스스로 돌리는 확인·다운로드를 따라간다.
+ *
+ * 여기서 checkForUpdateAsync를 부르면 안 된다. 네이티브는 작업을 한 줄로 처리해서, JS가 건 확인은
+ * 네이티브의 다운로드가 끝난 뒤에야 시작된다. 그러면 스플래시가 이미 걷혀 있어 첫 실행에는 적용하지
+ * 못하고 항상 다음 실행으로 밀린다.
+ */
+function followNativeStartup(): void {
+  lastCheckAt = Date.now();
+  let downloadStartedAt: number | null = null;
+  let settled = false;
+
+  const finish = () => {
+    settled = true;
+    nativeStateSub?.remove();
+    nativeStateSub = null;
+    clearReleaseSplashTimer();
+  };
+
+  const onContext = (context: Updates.UpdatesNativeStateMachineContext) => {
+    if (settled) return;
+
+    // 네이티브의 실행 절차는 "내장 번들로 되돌리기"를 적용하지 않는다. 끝난 뒤 직접 처리한다.
+    if (context.rollback) {
+      if (context.isStartupProcedureRunning) return;
+      finish();
+      setSnapshot({ phase: 'idle', holdingSplash: false });
+      void checkAndDownload('launch');
+      return;
+    }
+
+    const targetId = manifestId(context.downloadedManifest ?? context.latestManifest);
+    const hasUpdate =
+      (context.isUpdateAvailable || context.isUpdatePending) &&
+      targetId !== (Updates.updateId ?? null);
+
+    if (hasUpdate && downloadStartedAt === null) {
+      downloadStartedAt = Date.now();
+      emitEvent('available', {
+        update_id: targetId,
+        current_update_id: Updates.updateId ?? null,
+        trigger: 'launch',
+        roll_back_to_embedded: false,
+      });
+      setSnapshot({ phase: 'downloading' });
+      const retryingFailed = targetId !== null && targetId === failedApplyUpdateId;
+      holdSplashFor(retryingFailed ? 0 : LAUNCH_DOWNLOAD_BUDGET_MS);
+    }
+
+    if (hasUpdate && context.isUpdatePending) {
+      const startedAt = downloadStartedAt ?? Date.now();
+      finish();
+      readyUpdate = {
+        toUpdateId: targetId,
+        rollBackToEmbedded: false,
+        downloadMs: Date.now() - startedAt,
+      };
+      if (snapshot.holdingSplash) {
+        void applyReadyUpdate('launch');
+      } else {
+        // 이미 사용 중이다. 다음에 앱으로 돌아올 때 적용한다.
+        setSnapshot({ phase: 'idle' });
+      }
+      return;
+    }
+
+    if (context.isStartupProcedureRunning) return;
+
+    // 새 업데이트 없이 끝났거나 받다가 실패했다.
+    const startedAt = downloadStartedAt;
+    finish();
+    if (startedAt !== null) {
+      emitEvent('download_failed', {
+        update_id: targetId,
+        trigger: 'launch',
+        duration_ms: Date.now() - startedAt,
+        error_message: errorMessage(context.downloadError),
+      });
+    }
+    setSnapshot({ phase: 'idle', holdingSplash: false });
+  };
+
+  setSnapshot({ phase: 'checking' });
+  // 확인은 보통 웹 화면이 뜨기 전에 끝난다. 늦어져도 실행 후 LAUNCH_HOLD_WINDOW_MS까지만 기다린다.
+  holdSplashFor(launchedAt + LAUNCH_HOLD_WINDOW_MS - Date.now());
+  nativeStateSub = Updates.addUpdatesStateChangeListener((event) => onContext(event.context));
+  onContext(Updates.latestContext);
 }
 
 async function checkAndDownload(trigger: 'launch' | 'resume'): Promise<void> {
@@ -311,14 +435,10 @@ async function checkAndDownload(trigger: 'launch' | 'resume'): Promise<void> {
   const holdSplash =
     trigger === 'launch' &&
     !snapshot.launchRevealed &&
+    (targetId === null || targetId !== failedApplyUpdateId) &&
     Date.now() - launchedAt < LAUNCH_HOLD_WINDOW_MS;
-  setSnapshot({ phase: 'downloading', holdingSplash: holdSplash });
-  if (holdSplash) {
-    releaseSplashTimer = setTimeout(() => {
-      releaseSplashTimer = null;
-      setSnapshot({ holdingSplash: false });
-    }, LAUNCH_DOWNLOAD_BUDGET_MS);
-  }
+  setSnapshot({ phase: 'downloading' });
+  holdSplashFor(holdSplash ? LAUNCH_DOWNLOAD_BUDGET_MS : 0);
 
   const downloadStartedAt = Date.now();
   let fetched: Updates.UpdateFetchResult;
@@ -429,7 +549,13 @@ export function startOtaUpdates(): void {
   appStateSub = AppState.addEventListener('change', handleAppStateChange);
   void (async () => {
     await reconcileLaunch();
-    await checkAndDownload('launch');
+    const { isStartupProcedureRunning, isUpdatePending } = Updates.latestContext;
+    if (isStartupProcedureRunning || isUpdatePending) {
+      followNativeStartup();
+    } else {
+      // 네이티브 절차가 이미 끝났다(방금 다시 시작한 실행 포함). 직접 확인한다.
+      await checkAndDownload('launch');
+    }
   })();
 }
 
@@ -437,6 +563,10 @@ export function startOtaUpdates(): void {
 export function __resetOtaForTests(): void {
   appStateSub?.remove();
   appStateSub = null;
+  nativeStateSub?.remove();
+  nativeStateSub = null;
+  failedApplyUpdateId = null;
+  launchApplyDeferred = false;
   clearReleaseSplashTimer();
   snapshot = INITIAL_SNAPSHOT;
   listeners.clear();

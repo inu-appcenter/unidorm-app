@@ -8,8 +8,7 @@
       "channel": "development",
       "environment": "development",
       "env": {
-        "APP_VARIANT": "development",
-        "EXPO_PUBLIC_ROOT_URL": "https://unidorm-test.pages.dev"
+        "APP_VARIANT": "development"
       },
       "android": {
         "buildType": "apk"
@@ -18,8 +17,7 @@
     "production": {
       "channel": "production",
       "env": {
-        "APP_VARIANT": "production",
-        "EXPO_PUBLIC_ROOT_URL": "https://unidorm.inuappcenter.kr"
+        "APP_VARIANT": "production"
       }
     }
   }

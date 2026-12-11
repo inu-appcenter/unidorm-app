@@ -98,15 +98,15 @@ Firebase 설정 파일, 환경 변수, 배포 파이프라인, 푸시 테스트 
 
 ### Android 빌드
 
-운영과 개발 빌드는 스크립트로 나눕니다. `.env.local`을 직접 건드리지 마세요.
+운영과 개발 빌드는 스크립트로 나눕니다. 웹뷰가 띄우는 서버는 빌드할 때의 환경 변수가 아니라 **설치된 앱의 패키지 ID**로 정해지므로(`src/webview/rootUrl.ts`), 스크립트가 `APP_VARIANT`만 맞춰 주면 됩니다.
 
 | 명령어 | 서버 | 패키지 ID | 산출물 |
 |---|---|---|---|
 | `npm run build:android:prod` | `unidorm.inuappcenter.kr` | `com.hjunieee.inudormitory` | `unidorm-prod.aab`, `unidorm-prod.apk` |
 | `npm run build:android:dev` | `unidorm-test.pages.dev` | `com.hjunieee.inudormitory.dev` | `unidorm-dev-arm64.apk` |
 
-- 운영 빌드는 JS 번들에 테스트 서버 주소가 하나라도 들어 있으면 중단됩니다.
-- 개발 빌드는 이름이 `유니돔 Dev`이고 패키지 ID가 달라 운영 앱과 같이 설치할 수 있습니다. 빌드가 끝나면 임시 `.env.local`을 지웁니다.
+- 두 빌드 모두 JS 번들이 서버를 패키지 ID로 고르는 코드인지(두 주소와 `ExpoApplication` 조회가 모두 들어 있는지) 확인하고, 아니면 중단합니다.
+- 개발 빌드는 이름이 `유니돔 Dev`이고 패키지 ID가 달라 운영 앱과 같이 설치할 수 있습니다.
 
 ### 검증
 

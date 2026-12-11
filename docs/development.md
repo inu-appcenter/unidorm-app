@@ -103,14 +103,21 @@ npx expo run:ios       # 또는: npx expo run:android
 
 | 웹뷰 `ROOT_URL` | API | 사용 시점 |
 | --- | --- | --- |
-| `https://unidorm.inuappcenter.kr` (기본값) | `https://unidorm-server.inuappcenter.kr` | 로컬 빌드 기본, 릴리스 |
-| `https://unidorm-test.pages.dev` | `https://inu-dormitory-dev.inuappcenter.kr` | CI dev 빌드, 로컬에서 dev 백엔드를 쓸 때 |
+| `https://unidorm.inuappcenter.kr` | `https://unidorm-server.inuappcenter.kr` | 운영 앱(`com.hjunieee.inudormitory`, `com.inuappcenter.unidorm`), Expo Go |
+| `https://unidorm-test.pages.dev` | `https://inu-dormitory-dev.inuappcenter.kr` | 유니돔 Dev 앱(`…inudormitory.dev`, `…unidorm.dev`) |
+
+웹뷰 주소는 **설치된 앱의 Application ID**(네이티브 값)로 정해집니다(`src/webview/rootUrl.ts`).
+번들에는 두 주소가 모두 들어 있고 실행 중에 고르므로, 빌드나 OTA 게시 때 주소용 환경 변수를
+넣지 않습니다. `expo-application`이 없는 구 바이너리는 네이티브에 박힌 OTA 채널
+(`development`/`production`)로 정합니다.
 
 이유: 셸은 웹뷰 로그인에서 넘어온 토큰으로 인증하는데, 토큰은 발급한 백엔드에서만
 유효합니다. 두 값을 따로 고르면(예: `.env`는 dev API, `ROOT_URL`은 운영 웹) 인증이
 필요한 호출이 전부 401이 됩니다. 실제로 그렇게 위젯 시간표가 한 번도 안 들어왔습니다.
 
-로컬에서 dev 백엔드를 쓰려면 `.env.local`에 웹뷰 주소를 지정합니다(CI와 같은 방식):
+Dev 변형(`APP_VARIANT=development`)으로 만든 앱은 아무 설정 없이 테스트 포털을 띄웁니다.
+운영 패키지로 만든 개발 빌드에서 잠깐 다른 포털을 띄우려면 `.env.local`에 지정합니다.
+이 값은 `__DEV__` 번들(Metro 개발 서버)에서만 쓰이고 릴리스 번들과 OTA에서는 무시됩니다:
 
 ```bash
 EXPO_PUBLIC_ROOT_URL=https://unidorm-test.pages.dev
