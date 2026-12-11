@@ -107,6 +107,37 @@ export function buildScraperTimeoutMessage(params: {
 }
 
 /**
+ * 포털이 저장된 학번·비밀번호 자체를 거부했다고 볼 수 있는 알림 문구.
+ * "비밀번호 변경 안내"나 "인증서 만료"처럼 같은 비밀번호로 다시 로그인하면 되는
+ * 알림은 넣지 않는다. 이 문구가 보이면 저장된 계정을 지우고 다시 시도하지 않는다.
+ */
+const PORTAL_CREDENTIAL_REJECTION_KEYWORDS = [
+  '일치하지',
+  '틀렸',
+  '틀립',
+  '잘못',
+  '존재하지',
+  '등록되지',
+  '잠금',
+  '잠겼',
+  '잠김',
+  '휴면',
+  '횟수',
+  'incorrect',
+  'invalid',
+  'locked',
+];
+
+/**
+ * 로그인 단계 알림이 저장된 계정 거부(비밀번호 오류, 계정 잠금 등)를 뜻하는지 판별합니다.
+ */
+export function isPortalCredentialRejectionAlert(message: string): boolean {
+  const normalized = (message || '').toLowerCase();
+  if (!normalized) return false;
+  return PORTAL_CREDENTIAL_REJECTION_KEYWORDS.some((kw) => normalized.includes(kw));
+}
+
+/**
  * 공용 isPortalLoginAlertMessage 외에 포털 로그인 단계에서 차단/실패를 뜻하는 알림을 추가 판별합니다.
  */
 export function isExtraPortalLoginAlert(message: string): boolean {

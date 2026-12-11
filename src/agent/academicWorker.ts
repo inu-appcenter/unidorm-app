@@ -1,11 +1,15 @@
 import {
   classifyPortalError,
-  type AcademicWorkerResult,
+  type AcademicWorkerResult as CoreAcademicWorkerResult,
 } from '@inu-appcenter/inu-action-core';
 import { PortalSecureStore } from './secureStore';
 import { AcademicScraperManager } from './AcademicScraperWebView';
+import { isPortalGuardError, type PortalGuardErrorCode } from './portalRequestGuard';
 
-export type { AcademicWorkerResult };
+export type AcademicWorkerResult = Omit<CoreAcademicWorkerResult, 'errorCode'> & {
+  errorCode?: CoreAcademicWorkerResult['errorCode'] | PortalGuardErrorCode;
+  retryAfterSec?: number;
+};
 
 /**
  * 포털 SSO 로그인 및 ERP 학적 정보 조회를 단말기(모바일)의 숨김 웹뷰에서 수행하는 초경량 워커.
@@ -33,6 +37,14 @@ export async function fetchAcademicInfoLocally(): Promise<AcademicWorkerResult> 
     };
   } catch (error: any) {
     console.warn('[academicWorker] fetchAcademicInfoLocally error:', error);
+    if (isPortalGuardError(error)) {
+      return {
+        success: false,
+        errorCode: error.code,
+        errorMessage: error.message,
+        ...(error.retryAfterSec !== undefined ? { retryAfterSec: error.retryAfterSec } : {}),
+      };
+    }
     const msg = error?.message || '학적 정보 조회 중 오류가 발생했습니다.';
     return {
       success: false,
