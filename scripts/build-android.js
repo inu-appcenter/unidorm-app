@@ -7,7 +7,8 @@
  *   npm run build:android:dev   # 개발용 Standalone APK 생성 ("유니돔 Dev", dev 패키지 및 아이콘)
  */
 
-const { execSync, spawnSync } = require('child_process');
+/* global __dirname */
+const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -15,6 +16,48 @@ const rootDir = path.resolve(__dirname, '..');
 const parentDir = path.resolve(rootDir, '..');
 const androidDir = path.resolve(rootDir, 'android');
 const envLocalPath = path.resolve(rootDir, '.env.local');
+
+const releaseSigningEnvPath = path.resolve(rootDir, '.android-release.env.local');
+const RELEASE_SIGNING_KEYS = [
+  'ANDROID_RELEASE_STORE_PASSWORD',
+  'ANDROID_RELEASE_KEY_ALIAS',
+  'ANDROID_RELEASE_KEY_PASSWORD',
+];
+
+/**
+ * 릴리스 서명 값은 저장소에 두지 않는다. 환경 변수가 있으면 그 값을, 없으면
+ * git이 무시하는 `.android-release.env.local`(KEY=VALUE 줄)의 값을 쓴다.
+ * scripts/android-release.sh 와 같은 파일을 읽는다.
+ */
+function loadReleaseSigningEnv(baseEnv) {
+  const fromFile = {};
+  if (fs.existsSync(releaseSigningEnvPath)) {
+    for (const rawLine of fs.readFileSync(releaseSigningEnvPath, 'utf8').split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq).replace(/^export\s+/, '').trim();
+      const value = line.slice(eq + 1).trim().replace(/^(['"])(.*)\1$/, '$2');
+      fromFile[key] = value;
+    }
+  }
+
+  const resolved = {};
+  const missing = [];
+  for (const key of RELEASE_SIGNING_KEYS) {
+    const value = baseEnv[key] || fromFile[key];
+    if (value) resolved[key] = value;
+    else missing.push(key);
+  }
+  if (missing.length > 0) {
+    throw new Error(
+      `릴리스 서명 값이 없습니다: ${missing.join(', ')}\n` +
+        `${releaseSigningEnvPath} 에 KEY=VALUE 형식으로 적거나 환경 변수로 넘겨 주세요.`,
+    );
+  }
+  return resolved;
+}
 
 const isProd = process.argv.includes('--prod');
 const isDev = process.argv.includes('--dev');
@@ -47,9 +90,7 @@ if (isProd) {
     throw new Error(`릴리스 키스토어를 찾을 수 없습니다: ${keystorePath}`);
   }
   env.ANDROID_RELEASE_STORE_FILE = keystorePath;
-  env.ANDROID_RELEASE_STORE_PASSWORD = '17b7ca49d13038a7170c58b5c7137a03';
-  env.ANDROID_RELEASE_KEY_ALIAS = '1e5c58c595feae1422690fea41ebdda5';
-  env.ANDROID_RELEASE_KEY_PASSWORD = 'db50705bb2c9227e0388fd6016ed85d3';
+  Object.assign(env, loadReleaseSigningEnv(env));
 } else {
   console.log('🧪 [2/5] 개발 환경 설정 (패키지: com.hjunieee.inudormitory.dev, App Name: 유니돔 Dev)');
 }

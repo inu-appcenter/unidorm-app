@@ -98,7 +98,10 @@ Always use the automated build scripts:
   npm run build:android:prod
   ```
   - Automatically ensures `.env.local` is purged.
-  - Injects `unidorm.jks` release keystore credentials.
+  - Injects `unidorm.jks` release keystore credentials from environment variables or the
+    git-ignored `.android-release.env.local` (`ANDROID_RELEASE_STORE_PASSWORD`,
+    `ANDROID_RELEASE_KEY_ALIAS`, `ANDROID_RELEASE_KEY_PASSWORD`). Never put these values
+    in tracked files: this repository is public.
   - Builds both `unidorm-prod.aab` and `unidorm-prod.apk`.
   - **Self-Verification Assertion**: checks the compiled bundle picks the portal at run time (contains both portal URLs and the `ExpoApplication` lookup), failing the build otherwise.
 
