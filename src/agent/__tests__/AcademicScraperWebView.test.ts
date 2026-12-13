@@ -1,11 +1,12 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { PORTAL_LOGIN_URL, SCRAPE_TIMEOUT_MS } from '@inu-appcenter/inu-action-core';
+import { ERP_SSO_URL, PORTAL_LOGIN_URL, SCRAPE_TIMEOUT_MS } from '@inu-appcenter/inu-action-core';
 
 type MockWebViewProps = {
   source: { uri?: string; html?: string };
   onMessage?: (event: { nativeEvent: { data: string } }) => void;
   onNavigationStateChange?: (navState: { url: string; loading: boolean }) => void;
+  onLoadEnd?: (event?: { nativeEvent?: { url?: string } }) => void;
 };
 
 const webViewState: { mounts: number; latestProps: MockWebViewProps | null } = {
@@ -38,7 +39,12 @@ jest.mock('../../native/otaUpdate', () => ({
 }));
 
 // eslint-disable-next-line import/first
-import { AcademicScraperManager, AcademicScraperWebView, attachLoginTiming } from '../AcademicScraperWebView';
+import {
+  AcademicScraperManager,
+  AcademicScraperWebView,
+  attachLoginTiming,
+  PORTAL_READY_FALLBACK_DELAY_MS,
+} from '../AcademicScraperWebView';
 // eslint-disable-next-line import/first
 import {
   __resetPortalRequestGuardForTests,
@@ -191,5 +197,75 @@ describe('AcademicScraperWebView', () => {
     );
     expect(attachLoginTiming('not json', 1234)).toBe('not json');
     expect(attachLoginTiming('{"ssv":"a"}', undefined)).toBe('{"ssv":"a"}');
+  });
+
+  it('포털 메인(icu_stu/main_new)에서 loading: true 상태로 머물러도 2.5초 후 ERP SSO로 전환한다', async () => {
+    const { pending } = await startScrape('PORTAL_GET_FULL_ACADEMIC_RECORD');
+    const portalMainUrl = 'https://portal.inu.ac.kr:444/enview/portal/icu_stu/main_new';
+
+    await act(async () => {
+      webViewState.latestProps?.onNavigationStateChange?.({ url: portalMainUrl, loading: true });
+    });
+    expect(webViewState.latestProps?.source).toEqual({ uri: PORTAL_LOGIN_URL });
+
+    await advance(PORTAL_READY_FALLBACK_DELAY_MS - 1);
+    expect(webViewState.latestProps?.source).toEqual({ uri: PORTAL_LOGIN_URL });
+
+    await advance(1);
+    expect(webViewState.latestProps?.source).toEqual({ uri: ERP_SSO_URL });
+
+    await sendPageMessage({ type: 'ACADEMIC_RESULT', data: '{"ssv":"ok"}' });
+    await expect(pending).resolves.toBe('{"ssv":"ok"}');
+  });
+
+  it('폴백 시간 전에 PORTAL_READY 메시지가 오면 즉시 전환하고 이후 폴백 타이머는 중복 전환하지 않는다', async () => {
+    const { pending } = await startScrape('PORTAL_GET_FULL_ACADEMIC_RECORD');
+    const portalMainUrl = 'https://portal.inu.ac.kr:444/enview/portal/icu_stu/main_new';
+
+    await act(async () => {
+      webViewState.latestProps?.onNavigationStateChange?.({ url: portalMainUrl, loading: true });
+    });
+
+    await sendPageMessage({ type: 'PORTAL_READY', studentId: '202412345' });
+    const erpSourceRef = webViewState.latestProps?.source;
+    expect(erpSourceRef).toEqual({ uri: ERP_SSO_URL });
+
+    await advance(PORTAL_READY_FALLBACK_DELAY_MS);
+    expect(webViewState.latestProps?.source).toBe(erpSourceRef);
+
+    await sendPageMessage({ type: 'ACADEMIC_RESULT', data: '{"ssv":"ok"}' });
+    await expect(pending).resolves.toBe('{"ssv":"ok"}');
+  });
+
+  it('onLoadEnd 후 PORTAL_READY 메시지가 유실돼도 2.5초 후 ERP SSO로 전환한다', async () => {
+    const { pending } = await startScrape('PORTAL_GET_FULL_ACADEMIC_RECORD');
+    const portalMainUrl = 'https://portal.inu.ac.kr:444/enview/portal/icu_stu/main_new';
+
+    await act(async () => {
+      webViewState.latestProps?.onLoadEnd?.({ nativeEvent: { url: portalMainUrl } });
+    });
+    expect(webViewState.latestProps?.source).toEqual({ uri: PORTAL_LOGIN_URL });
+
+    await advance(PORTAL_READY_FALLBACK_DELAY_MS);
+    expect(webViewState.latestProps?.source).toEqual({ uri: ERP_SSO_URL });
+
+    await sendPageMessage({ type: 'ACADEMIC_RESULT', data: '{"ssv":"ok"}' });
+    await expect(pending).resolves.toBe('{"ssv":"ok"}');
+  });
+
+  it('폴백 대기 중 ERROR로 실패하면 타이머가 정리되어 이후에도 source가 IDLE({ html: "" })로 유지된다', async () => {
+    const { pending } = await startScrape('PORTAL_GET_FULL_ACADEMIC_RECORD');
+    const portalMainUrl = 'https://portal.inu.ac.kr:444/enview/portal/icu_stu/main_new';
+
+    await act(async () => {
+      webViewState.latestProps?.onNavigationStateChange?.({ url: portalMainUrl, loading: true });
+    });
+
+    await sendPageMessage({ type: 'ERROR', message: '포털 오류' });
+    await expect(pending).rejects.toThrow('포털 오류');
+    expect(webViewState.latestProps?.source).toEqual({ html: '' });
+
+    await advance(PORTAL_READY_FALLBACK_DELAY_MS);
+    expect(webViewState.latestProps?.source).toEqual({ html: '' });
   });
 });

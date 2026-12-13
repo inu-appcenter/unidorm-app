@@ -44,6 +44,7 @@ const COMBINED_BEFORE_LOAD_SCRIPT = `${BEFORE_LOAD_ALERT_CAPTURE_SCRIPT}\n${HERM
 export type { ErpActionOptions };
 
 const MIN_SCRAPER_VIEW_SIZE = 1;
+export const PORTAL_READY_FALLBACK_DELAY_MS = 2500;
 
 /**
  * The idle (nothing-to-scrape) source.
@@ -201,6 +202,7 @@ export const AcademicScraperWebView: React.FC = () => {
   const portalReadyInjectedRef = useRef(false);
   const queryInjectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loginBounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const portalReadyFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastUrlRef = useRef('');
   const lastAlertRef = useRef('');
   const scrapeStartedAtRef = useRef(0);
@@ -214,6 +216,10 @@ export const AcademicScraperWebView: React.FC = () => {
     if (loginBounceTimerRef.current) {
       clearTimeout(loginBounceTimerRef.current);
       loginBounceTimerRef.current = null;
+    }
+    if (portalReadyFallbackTimerRef.current) {
+      clearTimeout(portalReadyFallbackTimerRef.current);
+      portalReadyFallbackTimerRef.current = null;
     }
     stepRef.current = 'IDLE';
     substepRef.current = 'INIT';
@@ -282,6 +288,10 @@ export const AcademicScraperWebView: React.FC = () => {
         clearTimeout(loginBounceTimerRef.current);
         loginBounceTimerRef.current = null;
       }
+      if (portalReadyFallbackTimerRef.current) {
+        clearTimeout(portalReadyFallbackTimerRef.current);
+        portalReadyFallbackTimerRef.current = null;
+      }
       credsRef.current = options.creds;
       optionsRef.current = options;
       stepRef.current = 'LOGIN';
@@ -324,6 +334,10 @@ export const AcademicScraperWebView: React.FC = () => {
         clearTimeout(loginBounceTimerRef.current);
         loginBounceTimerRef.current = null;
       }
+      if (portalReadyFallbackTimerRef.current) {
+        clearTimeout(portalReadyFallbackTimerRef.current);
+        portalReadyFallbackTimerRef.current = null;
+      }
       if (activeTimeoutTimer) {
         clearTimeout(activeTimeoutTimer);
         activeTimeoutTimer = null;
@@ -338,6 +352,32 @@ export const AcademicScraperWebView: React.FC = () => {
     };
   }, [resetScraperState]);
 
+  const advanceToErpRedirect = useCallback((studentIdOverride?: string) => {
+    if (portalReadyFallbackTimerRef.current) {
+      clearTimeout(portalReadyFallbackTimerRef.current);
+      portalReadyFallbackTimerRef.current = null;
+    }
+    if (stepRef.current !== 'LOGIN' || !credsRef.current) return;
+    if (typeof studentIdOverride === 'string' && studentIdOverride) {
+      credsRef.current = { ...credsRef.current, studentId: studentIdOverride };
+    }
+    stepRef.current = 'ERP_REDIRECT';
+    substepRef.current = 'PORTAL_READY_SENT';
+    lastUrlRef.current = ERP_SSO_URL;
+    setTargetSource({ uri: ERP_SSO_URL });
+  }, []);
+
+  const schedulePortalReadyFallback = useCallback((url: string) => {
+    if (stepRef.current !== 'LOGIN' || !credsRef.current || !isPortalReadyUrl(url)) return;
+    if (portalReadyFallbackTimerRef.current) return;
+    portalReadyFallbackTimerRef.current = setTimeout(() => {
+      portalReadyFallbackTimerRef.current = null;
+      if (stepRef.current !== 'LOGIN' || !credsRef.current) return;
+      console.log('[AcademicScraper] PORTAL_READY fallback triggered after delay; advancing to ERP SSO');
+      advanceToErpRedirect();
+    }, PORTAL_READY_FALLBACK_DELAY_MS);
+  }, [advanceToErpRedirect]);
+
   const handleMessage = useCallback((event: WebViewMessageEvent) => {
     const raw = event.nativeEvent.data;
     try {
@@ -345,14 +385,7 @@ export const AcademicScraperWebView: React.FC = () => {
       console.log('[AcademicScraper] Received message type:', msg?.type);
 
       if (msg.type === 'PORTAL_READY') {
-        if (stepRef.current !== 'LOGIN' || !credsRef.current) return;
-        if (typeof msg.studentId === 'string' && msg.studentId) {
-          credsRef.current = { ...credsRef.current, studentId: msg.studentId };
-        }
-        stepRef.current = 'ERP_REDIRECT';
-        substepRef.current = 'PORTAL_READY_SENT';
-        lastUrlRef.current = ERP_SSO_URL;
-        setTargetSource({ uri: ERP_SSO_URL });
+        advanceToErpRedirect(msg.studentId);
       } else if (msg.type === 'ALERT') {
         const text = String(msg.message || '');
         lastAlertRef.current = text;
@@ -379,7 +412,7 @@ export const AcademicScraperWebView: React.FC = () => {
     } catch {
       // Ignored non-json message
     }
-  }, [finishScrapeError, finishScrapeSuccess, finishWithRejectedCredentials]);
+  }, [advanceToErpRedirect, finishScrapeError, finishScrapeSuccess, finishWithRejectedCredentials]);
 
   const onShouldStartLoadWithRequest = useCallback((request: ShouldStartLoadRequest) => {
     const target = request?.url || '';
@@ -396,6 +429,7 @@ export const AcademicScraperWebView: React.FC = () => {
 
     // 1단계 -> 2단계: 포털 로그인 후 메인 또는 enpass 리다이렉트 완료 감지
     if (stepRef.current === 'LOGIN' && isPortalReadyUrl(url)) {
+      schedulePortalReadyFallback(url);
       if (portalReadyInjectedRef.current) return;
       portalReadyInjectedRef.current = true;
       console.log('[AcademicScraper] Portal login succeeded. Navigating to ERP SSO...');
@@ -426,7 +460,7 @@ export const AcademicScraperWebView: React.FC = () => {
         webViewRef.current?.injectJavaScript(queryScript);
       }, 1500);
     }
-  }, []);
+  }, [schedulePortalReadyFallback]);
 
   const tryInjectLoginScript = useCallback((url: string) => {
     if (stepRef.current !== 'LOGIN' || !credsRef.current) return false;
@@ -484,13 +518,17 @@ export const AcademicScraperWebView: React.FC = () => {
 
     console.log('[AcademicScraper] Nav state change:', url, 'loading:', loading);
 
+    if (stepRef.current === 'LOGIN' && isPortalReadyUrl(url)) {
+      schedulePortalReadyFallback(url);
+    }
+
     if (!loading) {
       if (tryInjectLoginScript(url)) {
         return;
       }
       tryAdvanceStepForUrl(url);
     }
-  }, [tryAdvanceStepForUrl, tryInjectLoginScript]);
+  }, [schedulePortalReadyFallback, tryAdvanceStepForUrl, tryInjectLoginScript]);
 
   const handleWebViewError = useCallback((syntheticEvent: any) => {
     if (stepRef.current === 'IDLE') return;
