@@ -29,7 +29,7 @@ import type {
 import { SPLASH_BACKGROUND } from '../theme';
 
 /** 실행 후 이 시간까지는 업데이트 확인이 끝나기를 기다리며 스플래시를 붙잡는다. */
-export const LAUNCH_HOLD_WINDOW_MS = 3000;
+export const LAUNCH_HOLD_WINDOW_MS = 5000;
 /** 스플래시를 붙잡고 다운로드를 기다리는 최대 시간. 넘기면 스플래시를 풀고 다음 복귀 때 적용한다. */
 export const LAUNCH_DOWNLOAD_BUDGET_MS = 20000;
 /**
@@ -358,6 +358,11 @@ function followNativeStartup(): void {
         current_update_id: Updates.updateId ?? null,
         trigger: 'launch',
         roll_back_to_embedded: false,
+        elapsed_ms: launchedAt > 0 ? Date.now() - launchedAt : null,
+        holding_splash: snapshot.holdingSplash,
+        launch_revealed: snapshot.launchRevealed,
+        launch_deferred: launchApplyDeferred,
+        source: 'native_startup',
       });
       setSnapshot({ phase: 'downloading' });
       const retryingFailed = targetId !== null && targetId === failedApplyUpdateId;
@@ -440,6 +445,11 @@ async function checkAndDownload(trigger: 'launch' | 'resume'): Promise<void> {
     current_update_id: Updates.updateId ?? null,
     trigger,
     roll_back_to_embedded: check.isRollBackToEmbedded,
+    elapsed_ms: launchedAt > 0 ? Date.now() - launchedAt : null,
+    holding_splash: snapshot.holdingSplash,
+    launch_revealed: snapshot.launchRevealed,
+    launch_deferred: launchApplyDeferred,
+    source: 'js_check',
   });
 
   const holdSplash =
