@@ -108,6 +108,14 @@ describe('resolveDeepLink', () => {
     });
   });
 
+  it('ignores plain root launch path and empty custom-scheme roots', () => {
+    expect(resolveDeepLink('/')).toBeNull();
+    expect(resolveDeepLink('unidormapp://')).toBeNull();
+    expect(resolveDeepLink('unidormapp:///')).toBeNull();
+    expect(resolveDeepLink('unidorm://')).toBeNull();
+    expect(resolveDeepLink('unidorm:///')).toBeNull();
+  });
+
   it('ignores other hosts, unrecognised schemes and invalid URLs', () => {
     expect(resolveDeepLink('https://inu.ac.kr/notice/1')).toBeNull();
     expect(resolveDeepLink('https://evil.example.com/home')).toBeNull();
