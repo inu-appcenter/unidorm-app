@@ -76,7 +76,10 @@ export function resolveDeepLink(url: string): NavIntent | null {
   if (widgetPath !== null) return intentForPortalPath(widgetPath);
 
   // Bare paths (`/home/...`, `/roommate/...`), as an Ongoing-activity tap sends.
+  // Ignore plain root `/` passed by Expo Router on normal app launch so it does
+  // not trigger handleNavIntent -> deferLaunchApply() and block launch OTA.
   if (url.startsWith('/')) {
+    if (url === '/') return null;
     return intentForPortalPath(url);
   }
 
@@ -85,6 +88,7 @@ export function resolveDeepLink(url: string): NavIntent | null {
     try {
       const stripped = url.replace(/^(unidormapp|unidorm):\/\//i, '');
       const pathWithSlash = stripped.startsWith('/') ? stripped : `/${stripped}`;
+      if (pathWithSlash === '/') return null;
       return intentForPortalPath(pathWithSlash);
     } catch {
       return null;
