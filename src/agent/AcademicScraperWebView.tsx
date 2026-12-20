@@ -1,5 +1,5 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { AppState, StyleSheet, View } from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes';
 import {
@@ -69,10 +69,59 @@ let activeResolvers: ScrapeResolver[] = [];
 let activeCreds: PortalCredentials | null = null;
 let activeOptions: ErpActionOptions | null = null;
 let activeTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+let activeScrapeStartedAt = 0;
+let backgroundedDuringActiveScrape = false;
 let triggerComponentScrape: ((options: ErpActionOptions) => void) | null = null;
 let abortComponentScrape: (() => void) | null = null;
 let getComponentDiagnostics: (() => { step: ScraperStep; substep: ScraperSubstep; lastUrl: string; lastAlert: string }) | null = null;
 let resolveScraperMount: (() => void) | null = null;
+
+const BACKGROUND_ABORT_MESSAGE =
+  '앱이 백그라운드로 전환되어 포털 조회가 중단되었습니다. 화면을 유지한 채 다시 시도해 주세요.';
+
+function clearActiveScrapeTracking() {
+  if (activeTimeoutTimer) {
+    clearTimeout(activeTimeoutTimer);
+    activeTimeoutTimer = null;
+  }
+  activeScrapeStartedAt = 0;
+  backgroundedDuringActiveScrape = false;
+}
+
+function expireActiveScrape() {
+  if (!activeScrapePromise || activeResolvers.length === 0) return;
+
+  const wasBackgrounded = backgroundedDuringActiveScrape;
+  const diagnostics = getComponentDiagnostics?.() ?? {
+    step: 'IDLE' as ScraperStep,
+    substep: 'INIT' as ScraperSubstep,
+    lastUrl: '',
+    lastAlert: '',
+  };
+  const err = new Error(
+    wasBackgrounded ? BACKGROUND_ABORT_MESSAGE : buildScraperTimeoutMessage(diagnostics),
+  );
+  // 백그라운드 전환으로 중단된 경우는 학교 서버 장애가 아니므로 60초 쿨다운을 걸지 않는다.
+  if (!wasBackgrounded) {
+    recordScrapeFailure('timeout');
+  }
+
+  const resolvers = [...activeResolvers];
+  activeResolvers = [];
+  activeScrapePromise = null;
+  activeCreds = null;
+  activeOptions = null;
+  clearActiveScrapeTracking();
+  abortComponentScrape?.();
+  resolvers.forEach((r) => r.reject(err));
+}
+
+function scheduleActiveTimeout(remainingMs: number) {
+  if (activeTimeoutTimer) clearTimeout(activeTimeoutTimer);
+  activeTimeoutTimer = setTimeout(() => {
+    expireActiveScrape();
+  }, Math.max(0, remainingMs));
+}
 
 function waitForScraperMount(timeoutMs = 15000): Promise<void> {
   if (triggerComponentScrape) return Promise.resolve();
@@ -139,6 +188,8 @@ export const AcademicScraperManager = {
 
     activeCreds = creds;
     activeOptions = options;
+    activeScrapeStartedAt = Date.now();
+    backgroundedDuringActiveScrape = false;
     activeScrapePromise = new Promise<string>((resolve, reject) => {
       activeResolvers.push({ resolve, reject });
 
@@ -146,34 +197,18 @@ export const AcademicScraperManager = {
         .then(() => {
           if (activeCreds?.studentId !== creds.studentId) return;
           triggerComponentScrape?.(options);
-
-          if (activeTimeoutTimer) clearTimeout(activeTimeoutTimer);
-          activeTimeoutTimer = setTimeout(() => {
-            if (activeCreds?.studentId === creds.studentId && activeResolvers.length > 0) {
-              const diagnostics = getComponentDiagnostics?.() ?? {
-                step: 'IDLE' as ScraperStep,
-                substep: 'INIT' as ScraperSubstep,
-                lastUrl: '',
-                lastAlert: '',
-              };
-              const err = new Error(buildScraperTimeoutMessage(diagnostics));
-              recordScrapeFailure('timeout');
-              activeResolvers.forEach((r) => r.reject(err));
-              activeResolvers = [];
-              activeScrapePromise = null;
-              activeCreds = null;
-              activeOptions = null;
-              abortComponentScrape?.();
-            }
-          }, SCRAPE_TIMEOUT_MS);
+          activeScrapeStartedAt = Date.now();
+          scheduleActiveTimeout(SCRAPE_TIMEOUT_MS);
         })
         .catch((error: Error) => {
           if (activeCreds?.studentId === creds.studentId) {
-            activeResolvers.forEach((r) => r.reject(error));
+            const resolvers = [...activeResolvers];
             activeResolvers = [];
             activeScrapePromise = null;
             activeCreds = null;
             activeOptions = null;
+            clearActiveScrapeTracking();
+            resolvers.forEach((r) => r.reject(error));
           }
         });
     });
@@ -236,10 +271,7 @@ export const AcademicScraperWebView: React.FC = () => {
   }, []);
 
   const finishScrapeSuccess = useCallback((result: string) => {
-    if (activeTimeoutTimer) {
-      clearTimeout(activeTimeoutTimer);
-      activeTimeoutTimer = null;
-    }
+    clearActiveScrapeTracking();
     const resolvers = [...activeResolvers];
     activeResolvers = [];
     activeScrapePromise = null;
@@ -252,10 +284,7 @@ export const AcademicScraperWebView: React.FC = () => {
   }, [resetScraperState]);
 
   const finishScrapeError = useCallback((err: Error) => {
-    if (activeTimeoutTimer) {
-      clearTimeout(activeTimeoutTimer);
-      activeTimeoutTimer = null;
-    }
+    clearActiveScrapeTracking();
     const resolvers = [...activeResolvers];
     activeResolvers = [];
     activeScrapePromise = null;
@@ -321,7 +350,25 @@ export const AcademicScraperWebView: React.FC = () => {
     // OTA 적용(앱 다시 시작)은 진행 중인 포털 조회가 끝날 때까지 미룬다.
     setOtaReloadBlocker(() => activeScrapePromise !== null);
 
+    // OS 홈 화면 이동 등 백그라운드 전환 시 JS 타이머가 밀리는 문제를 벽시계 기준으로 보정한다.
+    const appStateSubscription = AppState.addEventListener('change', (nextState) => {
+      if (!activeScrapePromise) return;
+      if (nextState === 'background') {
+        backgroundedDuringActiveScrape = true;
+        return;
+      }
+      if (nextState === 'active' && activeScrapeStartedAt > 0) {
+        const elapsed = Date.now() - activeScrapeStartedAt;
+        if (elapsed >= SCRAPE_TIMEOUT_MS) {
+          expireActiveScrape();
+        } else {
+          scheduleActiveTimeout(SCRAPE_TIMEOUT_MS - elapsed);
+        }
+      }
+    });
+
     return () => {
+      appStateSubscription.remove();
       setOtaReloadBlocker(null);
       triggerComponentScrape = null;
       abortComponentScrape = null;
@@ -338,16 +385,14 @@ export const AcademicScraperWebView: React.FC = () => {
         clearTimeout(portalReadyFallbackTimerRef.current);
         portalReadyFallbackTimerRef.current = null;
       }
-      if (activeTimeoutTimer) {
-        clearTimeout(activeTimeoutTimer);
-        activeTimeoutTimer = null;
-      }
+      clearActiveScrapeTracking();
       if (activeResolvers.length > 0) {
-        activeResolvers.forEach((r) => r.reject(new Error('스크레이퍼 언마운트됨')));
+        const resolvers = [...activeResolvers];
         activeResolvers = [];
         activeScrapePromise = null;
         activeCreds = null;
         activeOptions = null;
+        resolvers.forEach((r) => r.reject(new Error('스크레이퍼 언마운트됨')));
       }
     };
   }, [resetScraperState]);
