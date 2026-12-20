@@ -21,9 +21,11 @@ jest.mock('../../native/downloads', () => ({ saveDownload: jest.fn() }));
 import { executeAgentAction } from '../agentActionExecutor';
 // eslint-disable-next-line import/first
 import {
+  __resetPortalRequestGuardForTests,
   createBusyError,
   createCooldownError,
   createCredentialsRejectedError,
+  recordScrapeFailure,
 } from '../portalRequestGuard';
 
 const instruction = {
@@ -37,6 +39,7 @@ const instruction = {
 
 describe('executeAgentAction', () => {
   beforeEach(() => {
+    __resetPortalRequestGuardForTests();
     mockExecuteErpAction.mockReset();
     mockGetCredentials.mockReset();
     mockGetCredentials.mockResolvedValue({ studentId: '202412345', password: 'pw' });
@@ -63,6 +66,19 @@ describe('executeAgentAction', () => {
     await executeAgentAction(instruction);
     mockExecuteErpAction.mockResolvedValueOnce('{"ssv":"ok"}');
     await expect(executeAgentAction(instruction)).resolves.toMatchObject({ success: true });
+  });
+
+  it('일반 ERP_SCRAPE_ERROR 실패 직후 쿨다운이 걸려 있으면 retryAfterSec를 함께 내려준다', async () => {
+    mockExecuteErpAction.mockImplementationOnce(async () => {
+      recordScrapeFailure('timeout');
+      throw new Error('포털 ERP 정보 조회 시간 초과 (35초)');
+    });
+    const result = await executeAgentAction(instruction);
+    expect(result).toMatchObject({
+      success: false,
+      errorCode: 'ERP_SCRAPE_ERROR',
+      retryAfterSec: 60,
+    });
   });
 
   it('저장된 계정이 없으면 학교 서버에 접속하지 않고 AUTH_REQUIRED로 끝낸다', async () => {
