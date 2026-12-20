@@ -31,7 +31,7 @@ import { SPLASH_BACKGROUND } from '../theme';
 /** 실행 후 이 시간까지는 업데이트 확인이 끝나기를 기다리며 스플래시를 붙잡는다. */
 export const LAUNCH_HOLD_WINDOW_MS = 3000;
 /** 스플래시를 붙잡고 다운로드를 기다리는 최대 시간. 넘기면 스플래시를 풀고 다음 복귀 때 적용한다. */
-export const LAUNCH_DOWNLOAD_BUDGET_MS = 8000;
+export const LAUNCH_DOWNLOAD_BUDGET_MS = 20000;
 /**
  * 받아 둔 업데이트를 복귀 시 적용하려면 이 시간 이상 백그라운드에 있어야 한다.
  * 다른 앱에 잠깐 다녀오거나 파일 선택 창·카메라에서 돌아온 경우(Android)는 사용 흐름이
@@ -415,12 +415,22 @@ async function checkAndDownload(trigger: 'launch' | 'resume'): Promise<void> {
   } catch (error) {
     // 오프라인 등 확인 실패는 흔하고 사용자 영향이 없어 기록하지 않는다.
     console.warn('[ota] check failed', error);
-    setSnapshot({ phase: 'idle' });
+    if (trigger === 'launch') {
+      clearReleaseSplashTimer();
+      setSnapshot({ phase: 'idle', holdingSplash: false });
+    } else {
+      setSnapshot({ phase: 'idle' });
+    }
     return;
   }
 
   if (!check.isAvailable && !check.isRollBackToEmbedded) {
-    setSnapshot({ phase: 'idle' });
+    if (trigger === 'launch') {
+      clearReleaseSplashTimer();
+      setSnapshot({ phase: 'idle', holdingSplash: false });
+    } else {
+      setSnapshot({ phase: 'idle' });
+    }
     return;
   }
 
@@ -546,6 +556,9 @@ export function startOtaUpdates(): void {
   if (!isOtaSupported()) return;
 
   launchedAt = Date.now();
+  // await reconcileLaunch()나 checkForUpdateAsync() 대기 중 웹뷰 bridgeReady가 스플래시를
+  // 먼저 걷어 launchRevealed가 되면 첫 실행 적용을 놓치므로 시작 직후 동기적으로 붙잡는다.
+  holdSplashFor(LAUNCH_HOLD_WINDOW_MS);
   appStateSub = AppState.addEventListener('change', handleAppStateChange);
   void (async () => {
     await reconcileLaunch();

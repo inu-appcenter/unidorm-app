@@ -584,4 +584,41 @@ describe('otaUpdate', () => {
       isEmbeddedLaunch: false,
     });
   });
+
+  it('startOtaUpdates 직후 동기적으로 스플래시를 붙잡고, 업데이트 확인이 끝날 때까지 유지한 뒤 첫 실행에 적용한다', async () => {
+    const check = deferred<ReturnType<typeof available>>();
+    const download = deferred<ReturnType<typeof fetched>>();
+    mockUpdates.checkForUpdateAsync.mockReturnValue(check.promise);
+    mockUpdates.fetchUpdateAsync.mockReturnValue(download.promise);
+
+    startOtaUpdates();
+    // await reconcileLaunch() 이전 동기 시점에도 holdingSplash가 true여야 웹뷰 bridgeReady가 먼저 걷지 못한다.
+    expect(getOtaSnapshot().holdingSplash).toBe(true);
+
+    await flush();
+    expect(getOtaSnapshot()).toMatchObject({ phase: 'checking', holdingSplash: true });
+
+    check.resolve(available('bundle-new'));
+    await flush();
+    expect(getOtaSnapshot()).toMatchObject({ phase: 'downloading', holdingSplash: true });
+
+    download.resolve(fetched('bundle-new'));
+    await flush();
+    expect(mockUpdates.reloadAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it('실행 직후 확인에서 업데이트가 없거나 실패하면 붙잡았던 스플래시를 바로 푼다', async () => {
+    mockUpdates.checkForUpdateAsync.mockResolvedValue({ isAvailable: false, isRollBackToEmbedded: false });
+    startOtaUpdates();
+    expect(getOtaSnapshot().holdingSplash).toBe(true);
+    await flush();
+    expect(getOtaSnapshot()).toMatchObject({ phase: 'idle', holdingSplash: false });
+
+    __resetOtaForTests();
+    mockUpdates.checkForUpdateAsync.mockRejectedValue(new Error('offline'));
+    startOtaUpdates();
+    expect(getOtaSnapshot().holdingSplash).toBe(true);
+    await flush();
+    expect(getOtaSnapshot()).toMatchObject({ phase: 'idle', holdingSplash: false });
+  });
 });
