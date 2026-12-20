@@ -4,7 +4,7 @@ import {
 } from '@inu-appcenter/inu-action-core';
 import { PortalSecureStore } from './secureStore';
 import { AcademicScraperManager } from './AcademicScraperWebView';
-import { isPortalGuardError, type PortalGuardErrorCode } from './portalRequestGuard';
+import { getCooldownRemainingMs, isPortalGuardError, type PortalGuardErrorCode } from './portalRequestGuard';
 
 export type AcademicWorkerResult = Omit<CoreAcademicWorkerResult, 'errorCode'> & {
   errorCode?: CoreAcademicWorkerResult['errorCode'] | PortalGuardErrorCode;
@@ -46,10 +46,12 @@ export async function fetchAcademicInfoLocally(): Promise<AcademicWorkerResult> 
       };
     }
     const msg = error?.message || '학적 정보 조회 중 오류가 발생했습니다.';
+    const remainingMs = getCooldownRemainingMs();
     return {
       success: false,
       errorCode: classifyPortalError(msg),
       errorMessage: msg,
+      ...(remainingMs > 0 ? { retryAfterSec: Math.max(1, Math.ceil(remainingMs / 1000)) } : {}),
     };
   }
 }

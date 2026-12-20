@@ -1,4 +1,5 @@
 import React from 'react';
+import { AppState, type AppStateStatus } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { ERP_SSO_URL, PORTAL_LOGIN_URL, SCRAPE_TIMEOUT_MS } from '@inu-appcenter/inu-action-core';
 
@@ -81,11 +82,17 @@ async function advance(ms: number) {
 
 describe('AcademicScraperWebView', () => {
   let renderer: ReactTestRenderer;
+  let appStateListener: ((state: AppStateStatus) => void) | null = null;
 
   beforeEach(async () => {
     jest.useFakeTimers();
     jest.spyOn(console, 'log').mockImplementation(() => {});
     jest.spyOn(console, 'warn').mockImplementation(() => {});
+    appStateListener = null;
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+      appStateListener = listener as (state: AppStateStatus) => void;
+      return { remove: jest.fn() } as any;
+    });
     __resetPortalRequestGuardForTests();
     mockClearCredentials.mockClear();
     webViewState.mounts = 0;
@@ -267,5 +274,67 @@ describe('AcademicScraperWebView', () => {
 
     await advance(PORTAL_READY_FALLBACK_DELAY_MS);
     expect(webViewState.latestProps?.source).toEqual({ html: '' });
+  });
+
+  it('background 전환 후 35초가 지난 뒤 active로 복귀하면 백그라운드 중단 안내로 종료되고 쿨다운이 걸리지 않는다', async () => {
+    const baseTime = Date.now();
+    jest.setSystemTime(baseTime);
+    const { pending } = await startScrape('PORTAL_GET_FULL_ACADEMIC_RECORD');
+
+    await act(async () => {
+      appStateListener?.('background');
+    });
+
+    // 타이머가 밀려 35초 setTimeout이 울리지 않은 채 벽시계만 40초 경과한 상황
+    jest.setSystemTime(baseTime + SCRAPE_TIMEOUT_MS + 5_000);
+
+    await act(async () => {
+      appStateListener?.('active');
+    });
+
+    await expect(pending).rejects.toThrow('앱이 백그라운드로 전환되어 포털 조회가 중단되었습니다.');
+
+    // 쿨다운이 면제되었으므로 바로 재시도할 수 있어야 한다.
+    const retry = await startScrape('PORTAL_GET_FULL_ACADEMIC_RECORD');
+    await sendPageMessage({ type: 'ACADEMIC_RESULT', data: '{"ssv":"ok"}' });
+    await expect(retry.pending).resolves.toBe('{"ssv":"ok"}');
+  });
+
+  it('background 전환 후 20초가 지난 뒤 active로 복귀하면 남은 15초 뒤 타임아웃된다', async () => {
+    const baseTime = Date.now();
+    jest.setSystemTime(baseTime);
+    const { pending } = await startScrape('PORTAL_GET_FULL_ACADEMIC_RECORD');
+
+    await act(async () => {
+      appStateListener?.('background');
+    });
+
+    jest.setSystemTime(baseTime + 20_000);
+
+    await act(async () => {
+      appStateListener?.('active');
+    });
+
+    let settled = false;
+    pending.catch(() => {
+      settled = true;
+    });
+
+    await advance(SCRAPE_TIMEOUT_MS - 20_000 - 1);
+    expect(settled).toBe(false);
+
+    await advance(1);
+    await expect(pending).rejects.toThrow('앱이 백그라운드로 전환되어 포털 조회가 중단되었습니다.');
+  });
+
+  it('background 전환 중에도 성공 응답이 오면 정상 resolve된다', async () => {
+    const { pending } = await startScrape('PORTAL_GET_FULL_ACADEMIC_RECORD');
+
+    await act(async () => {
+      appStateListener?.('background');
+    });
+
+    await sendPageMessage({ type: 'ACADEMIC_RESULT', data: '{"ssv":"ok"}' });
+    await expect(pending).resolves.toBe('{"ssv":"ok"}');
   });
 });

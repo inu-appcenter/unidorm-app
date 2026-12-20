@@ -6,7 +6,7 @@ import {
 } from '@inu-appcenter/inu-action-core';
 import { PortalSecureStore } from './secureStore';
 import { AcademicScraperManager } from './AcademicScraperWebView';
-import { isPortalGuardError, type PortalGuardError } from './portalRequestGuard';
+import { getCooldownRemainingMs, isPortalGuardError, type PortalGuardError } from './portalRequestGuard';
 import { saveDownload } from '../native/downloads';
 
 export type { ClientActionInstruction, ClientActionResult };
@@ -51,11 +51,23 @@ export async function executeAgentAction(
   const guardError = guardErrorsByActionId.get(result.actionId);
   guardErrorsByActionId.delete(result.actionId);
 
-  if (result.success || !guardError) return result;
-  return {
-    ...result,
-    errorCode: guardError.code,
-    errorMessage: guardError.message,
-    ...(guardError.retryAfterSec !== undefined ? { retryAfterSec: guardError.retryAfterSec } : {}),
-  };
+  if (result.success) return result;
+  if (guardError) {
+    return {
+      ...result,
+      errorCode: guardError.code,
+      errorMessage: guardError.message,
+      ...(guardError.retryAfterSec !== undefined ? { retryAfterSec: guardError.retryAfterSec } : {}),
+    };
+  }
+  // 일반 스크레이핑 실패(예: 35초 타임아웃)로 새로 쿨다운이 걸린 경우에도 남은 대기 시간을 함께 내려
+  // 웹이 재시도 버튼을 바로 잠가 연쇄 PORTAL_COOLDOWN 실패를 막게 한다. errorCode는 원래 원인을 유지한다.
+  const remainingMs = getCooldownRemainingMs();
+  if (remainingMs > 0) {
+    return {
+      ...result,
+      retryAfterSec: Math.max(1, Math.ceil(remainingMs / 1000)),
+    };
+  }
+  return result;
 }
