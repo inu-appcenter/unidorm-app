@@ -184,6 +184,11 @@ describe('otaUpdate', () => {
           current_update_id: 'bundle-old',
           trigger: 'launch',
           roll_back_to_embedded: false,
+          elapsed_ms: 0,
+          holding_splash: true,
+          launch_revealed: false,
+          launch_deferred: false,
+          source: 'js_check',
         },
       },
     ]);
@@ -455,7 +460,18 @@ describe('otaUpdate', () => {
         trigger: 'launch',
         downloadMs: LAUNCH_HOLD_WINDOW_MS + 1000,
       });
-      expect(sent.map((event) => event.type)).toEqual(['available']);
+      expect(sent).toEqual([
+        expect.objectContaining({
+          type: 'available',
+          properties: expect.objectContaining({
+            source: 'native_startup',
+            holding_splash: true,
+            launch_revealed: false,
+            launch_deferred: false,
+            elapsed_ms: expect.any(Number),
+          }),
+        }),
+      ]);
       expect(nativeListeners.size).toBe(0);
     });
 
