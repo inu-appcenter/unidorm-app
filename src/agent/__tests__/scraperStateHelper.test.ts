@@ -3,6 +3,7 @@ import {
   BEFORE_LOAD_ALERT_CAPTURE_SCRIPT,
   buildScraperTimeoutMessage,
   isExtraPortalLoginAlert,
+  isPortalCredentialRejectionAlert,
   isReadyHttpsErpDocument,
   sanitizeUrlForDiagnostic,
 } from '../scraperStateHelper';
@@ -74,6 +75,20 @@ describe('scraperStateHelper', () => {
       expect(BEFORE_LOAD_ALERT_CAPTURE_SCRIPT).toContain('window.alert = function');
       expect(BEFORE_LOAD_ALERT_CAPTURE_SCRIPT).toContain("type: 'ALERT'");
       expect(BEFORE_LOAD_ALERT_CAPTURE_SCRIPT.trim().endsWith('true;')).toBe(true);
+    });
+  });
+
+  describe('isPortalCredentialRejectionAlert', () => {
+    it('유효하지 않은 사용자/비밀번호/계정/아이디 문구를 거부 알림으로 감지한다', () => {
+      expect(isPortalCredentialRejectionAlert('유효하지 않은 사용자 또는 비밀번호입니다.')).toBe(true);
+      expect(isPortalCredentialRejectionAlert('유효하지 않은 비밀번호입니다.')).toBe(true);
+      expect(isPortalCredentialRejectionAlert('유효하지 않은 계정입니다.')).toBe(true);
+      expect(isPortalCredentialRejectionAlert('유효하지 않은 아이디입니다.')).toBe(true);
+    });
+
+    it('자격증명과 무관한 유효하지 않은 요청·인증서 문구는 오탐하지 않는다', () => {
+      expect(isPortalCredentialRejectionAlert('유효하지 않은 인증서입니다.')).toBe(false);
+      expect(isPortalCredentialRejectionAlert('유효하지 않은 요청입니다.')).toBe(false);
     });
   });
 
