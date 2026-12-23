@@ -4,6 +4,7 @@ import * as ScreenCapture from 'expo-screen-capture';
 import { PortalSecureStore } from './secureStore';
 import { fetchAcademicInfoLocally } from './academicWorker';
 import { executeAgentAction } from './agentActionExecutor';
+import { recordScrapeSuccess } from './portalRequestGuard';
 
 export interface AgentBridgeResponse {
   type: string;
@@ -67,6 +68,7 @@ export async function handleAgentBridgeMessage(
       try {
         const { studentId, password } = payload || {};
         await PortalSecureStore.saveCredentials({ studentId, password });
+        recordScrapeSuccess();
         sendWrappedResponse({
           type: 'savePortalAccountResult',
           success: true,
