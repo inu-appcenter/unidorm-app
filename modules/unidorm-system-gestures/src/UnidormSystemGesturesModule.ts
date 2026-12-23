@@ -1,5 +1,7 @@
 import { NativeModule, requireOptionalNativeModule } from 'expo';
 
+export type BackMode = 'system' | 'intercept' | 'predictivePop';
+
 export type GestureInsets = {
   /** 시스템 제스처용으로 각 가장자리에 예약된 폭(dp). */
   left: number;
@@ -8,7 +10,11 @@ export type GestureInsets = {
   bottom: number;
 };
 
-declare class UnidormSystemGesturesModule extends NativeModule {
+type UnidormSystemGesturesEvents = {
+  onPredictiveBackPop: () => void;
+};
+
+declare class UnidormSystemGesturesModule extends NativeModule<UnidormSystemGesturesEvents> {
   /**
    * 현재 systemGestures 인셋(dp). 읽지 못하면 null.
    * null과 0은 다르다. 0은 버튼 내비게이션이 보고하는 정상 값이다.
@@ -17,6 +23,20 @@ declare class UnidormSystemGesturesModule extends NativeModule {
 
   /** 화면의 모든 웹뷰에 대해 뷰 단위 햅틱 피드백을 켜거나 끈다. */
   setWebViewHapticsEnabled(enabled: boolean): Promise<void>;
+
+  /**
+   * 네이티브 뒤로가기 처리 모드를 전환한다.
+   * - `system`: OS 예측 뒤로가기(홈으로 나가기)
+   * - `intercept`: JS BackHandler 가로채기
+   * - `predictivePop`: 서브 화면 실시간 예측 뒤로가기 프리뷰 후 onPredictiveBackPop 이벤트 발생
+   */
+  setBackMode(mode: BackMode): Promise<void>;
+
+  /**
+   * 일반 뒤로가기 버튼 등으로 서브 화면을 닫을 때 One UI 스택 퇴장 애니메이션을
+   * 실행한 뒤 완료 여부를 반환한다.
+   */
+  animatePop(): Promise<boolean>;
 }
 
 /**

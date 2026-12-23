@@ -3,10 +3,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { AppState, Dimensions, Platform } from 'react-native';
 
 import UnidormSystemGesturesModule, {
+  type BackMode,
   type GestureInsets,
 } from './src/UnidormSystemGesturesModule';
 
-export type { GestureInsets };
+export type { BackMode, GestureInsets };
 
 /** 네이티브 모듈에서 값을 읽지 못할 때 사용할 폴백 폭(dp). */
 export const FALLBACK_GESTURE_EDGE_DP = 30;
@@ -60,6 +61,34 @@ export function unmuteWebViewHaptics(): void {
     unmuteTimer = null;
     setHaptics(true);
   }, wait);
+}
+
+/** 네이티브 뒤로가기 처리 모드를 전환한다. */
+export function setBackMode(mode: BackMode): void {
+  if (Platform.OS !== 'android') return;
+  UnidormSystemGesturesModule?.setBackMode?.(mode).catch(() => {});
+}
+
+/**
+ * 서브 화면 예측 뒤로가기 제스처가 완료되었을 때 호출되는 리스너를 등록한다.
+ */
+export function addPredictiveBackPopListener(listener: () => void): () => void {
+  if (Platform.OS !== 'android') return () => {};
+  const sub = UnidormSystemGesturesModule?.addListener?.('onPredictiveBackPop', listener);
+  return () => sub?.remove?.();
+}
+
+/**
+ * 버튼 등으로 서브 화면을 닫을 때 네이티브 One UI 스택 퇴장 애니메이션을 실행한다.
+ */
+export async function animatePop(): Promise<boolean> {
+  if (Platform.OS !== 'android') return false;
+  if (typeof UnidormSystemGesturesModule?.animatePop !== 'function') return false;
+  try {
+    return await UnidormSystemGesturesModule.animatePop();
+  } catch {
+    return false;
+  }
 }
 
 /** 가드를 사용하지 않을 때의 폭. */
