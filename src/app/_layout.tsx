@@ -3,7 +3,7 @@ import { ShareIntentProvider } from "expo-share-intent";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
-import { useColorScheme } from "react-native";
+import { Platform, useColorScheme } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 
@@ -52,7 +52,8 @@ export default function RootLayout() {
               <Stack.Screen
                 name="webview"
                 options={{
-                  animation: "ios_from_right",
+                  presentation: Platform.OS === "android" ? "transparentModal" : "card",
+                  animation: Platform.OS === "android" ? "none" : "ios_from_right",
                   gestureEnabled: true,
                   freezeOnBlur: false,
                 }}

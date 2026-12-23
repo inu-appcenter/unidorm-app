@@ -100,6 +100,7 @@ export default function WebViewContainer({ url, mode }: Props) {
   const [currentPath, setCurrentPath] = useState<string>("/");
   const [canGoBack, setCanGoBack] = useState(false);
   const canGoBackRef = useRef(false);
+  const [webCanConsumeBack, setWebCanConsumeBack] = useState(false);
   // `onLoadEnd` does not guarantee the web app has registered its NativeToWeb
   // handlers. Wait for its explicit `bridgeReady` acknowledgement instead.
   const webBridgeReadyRef = useRef(false);
@@ -155,6 +156,7 @@ export default function WebViewContainer({ url, mode }: Props) {
     canGoBack,
     canGoBackRef,
     currentPath,
+    webCanConsumeBack,
     setCurrentPath,
     navigateSpa,
   });
@@ -166,6 +168,7 @@ export default function WebViewContainer({ url, mode }: Props) {
     webViewRef,
     webBridgeReadyRef,
     setCurrentPath,
+    setWebCanConsumeBack,
     dismissOverlay,
     goHome,
     postFcmToken,
@@ -223,6 +226,7 @@ export default function WebViewContainer({ url, mode }: Props) {
   }, [dismissOverlay, isRoot, postFcmToken]);
 
   const onLoadStart = useCallback(() => {
+    setWebCanConsumeBack(false);
     if (isRoot) webBridgeReadyRef.current = false;
   }, [isRoot]);
 

@@ -5,6 +5,7 @@ import { Linking } from "react-native";
 import type { WebViewMessageEvent } from "react-native-webview";
 
 import { nativeAlert } from "../../../modules/unidorm-native-dialog";
+import { animatePop } from "../../../modules/unidorm-system-gestures";
 import { PROTOCOL_VERSION } from "../../../packages/unidorm-bridge/src/messages";
 import { handleAgentBridgeMessage } from "../../agent/agentBridgeHandler";
 import { refreshWithToken, type RefreshOutcome } from "../../native/authTokens";
@@ -39,6 +40,7 @@ type Options = {
   webViewRef: WebViewRef;
   webBridgeReadyRef: RefObject<boolean>;
   setCurrentPath: (path: string) => void;
+  setWebCanConsumeBack: (canConsumeBack: boolean) => void;
   dismissOverlay: () => void;
   goHome: (path: string) => void;
   postFcmToken: () => Promise<void>;
@@ -63,6 +65,7 @@ export function useBridgeHandlers({
   webViewRef,
   webBridgeReadyRef,
   setCurrentPath,
+  setWebCanConsumeBack,
   dismissOverlay,
   goHome,
   postFcmToken,
@@ -179,7 +182,10 @@ export function useBridgeHandlers({
       }),
       // Pop the top-most screen (spec §3.C). No-op on the root.
       channel.on("goBack", () => {
-        if (router.canGoBack()) router.back();
+        if (!router.canGoBack()) return;
+        void animatePop().finally(() => {
+          if (router.canGoBack()) router.back();
+        });
       }),
       // Return to a home-tab path — collapse the stack to root and drive root
       // there, regardless of which page (root or a sub) sent it.
@@ -209,6 +215,9 @@ export function useBridgeHandlers({
       channel.on("routeChange", (path) => {
         setCurrentPath(path || "/");
         registry.updateWebView(id, { path: path || "/" });
+      }),
+      channel.on("backStateChange", ({ canConsumeBack }) => {
+        setWebCanConsumeBack(canConsumeBack);
       }),
       channel.on("requestAppUpdate", () => {
         nativeAlert(STRINGS.appUpdate.title, STRINGS.appUpdate.message, [
@@ -303,6 +312,7 @@ export function useBridgeHandlers({
     registry,
     router,
     setCurrentPath,
+    setWebCanConsumeBack,
     webBridgeReadyRef,
     webViewRef,
   ]);
