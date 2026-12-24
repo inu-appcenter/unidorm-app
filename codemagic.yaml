@@ -21,7 +21,19 @@ workflows:
 
       - name: 의존성 설치
         script: |
+          set -euo pipefail
+          TOKEN="${NODE_AUTH_TOKEN:-${NPM_TOKEN:-}}"
+          if [ -z "$TOKEN" ]; then
+            echo "❌ [오류] NODE_AUTH_TOKEN (또는 NPM_TOKEN) 환경 변수가 설정되지 않았습니다."
+            echo "Codemagic 웹 콘솔 > Environment variables 에서 'ios_signing' 그룹으로 read:packages 권한의 GitHub 토큰을 등록해주세요."
+            exit 1
+          fi
+          cat << EOF > .npmrc
+          @inu-appcenter:registry=https://npm.pkg.github.com
+          //npm.pkg.github.com/:_authToken=${TOKEN}
+          EOF
           npm ci
+          rm -f .npmrc
 
       # 웹뷰 주소는 앱의 번들 ID로 정해진다(src/webview/rootUrl.ts). 여기서는 캐시만 비운다.
       - name: Metro 캐시 정리
@@ -144,7 +156,19 @@ workflows:
 
       - name: 의존성 설치
         script: |
+          set -euo pipefail
+          TOKEN="${NODE_AUTH_TOKEN:-${NPM_TOKEN:-}}"
+          if [ -z "$TOKEN" ]; then
+            echo "❌ [오류] NODE_AUTH_TOKEN (또는 NPM_TOKEN) 환경 변수가 설정되지 않았습니다."
+            echo "Codemagic 웹 콘솔 > Environment variables 에서 'ios_signing' 그룹으로 read:packages 권한의 GitHub 토큰을 등록해주세요."
+            exit 1
+          fi
+          cat << EOF > .npmrc
+          @inu-appcenter:registry=https://npm.pkg.github.com
+          //npm.pkg.github.com/:_authToken=${TOKEN}
+          EOF
           npm ci
+          rm -f .npmrc
 
       # 웹뷰 주소는 앱의 번들 ID로 정해진다(src/webview/rootUrl.ts). 여기서는 캐시만 비운다.
       - name: Metro 캐시 정리
@@ -266,7 +290,19 @@ workflows:
 
       - name: 의존성 설치
         script: |
+          set -euo pipefail
+          TOKEN="${NODE_AUTH_TOKEN:-${NPM_TOKEN:-}}"
+          if [ -z "$TOKEN" ]; then
+            echo "❌ [오류] NODE_AUTH_TOKEN (또는 NPM_TOKEN) 환경 변수가 설정되지 않았습니다."
+            echo "Codemagic 웹 콘솔 > Environment variables 에서 'ios_signing' 그룹으로 read:packages 권한의 GitHub 토큰을 등록해주세요."
+            exit 1
+          fi
+          cat << EOF > .npmrc
+          @inu-appcenter:registry=https://npm.pkg.github.com
+          //npm.pkg.github.com/:_authToken=${TOKEN}
+          EOF
           npm ci
+          rm -f .npmrc
 
       # 웹뷰 주소는 앱의 번들 ID로 정해진다(src/webview/rootUrl.ts). 여기서는 캐시만 비운다.
       - name: Metro 캐시 정리
