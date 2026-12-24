@@ -83,6 +83,23 @@ workflows:
           echo "🔢 빌드 번호 설정: $EXPO_IOS_BUILD_NUMBER"
           npx expo prebuild --clean --platform ios
 
+      - name: Pods 최소 iOS 배포 타깃 보정 (Xcode 27.2 호환)
+        script: |
+          set -euo pipefail
+          node -e '
+            const fs = require("fs");
+            const p = "ios/Pods/Pods.xcodeproj/project.pbxproj";
+            if (!fs.existsSync(p)) process.exit(0);
+            let s = fs.readFileSync(p, "utf8");
+            let count = 0;
+            s = s.replace(/IPHONEOS_DEPLOYMENT_TARGET = (\d+(?:\.\d+)?);/g, (m, v) => {
+              if (parseFloat(v) < 15.0) { count++; return "IPHONEOS_DEPLOYMENT_TARGET = 15.0;"; }
+              return m;
+            });
+            fs.writeFileSync(p, s);
+            console.log(`Patched ${count} IPHONEOS_DEPLOYMENT_TARGET entries to 15.0`);
+          '
+
       - name: 코드 사이닝 설정 (Apple Developer Portal 연동)
         script: |
           set -euo pipefail
@@ -217,6 +234,23 @@ workflows:
           echo "🔢 빌드 번호 설정: $EXPO_IOS_BUILD_NUMBER"
           npx expo prebuild --clean --platform ios
 
+      - name: Pods 최소 iOS 배포 타깃 보정 (Xcode 27.2 호환)
+        script: |
+          set -euo pipefail
+          node -e '
+            const fs = require("fs");
+            const p = "ios/Pods/Pods.xcodeproj/project.pbxproj";
+            if (!fs.existsSync(p)) process.exit(0);
+            let s = fs.readFileSync(p, "utf8");
+            let count = 0;
+            s = s.replace(/IPHONEOS_DEPLOYMENT_TARGET = (\d+(?:\.\d+)?);/g, (m, v) => {
+              if (parseFloat(v) < 15.0) { count++; return "IPHONEOS_DEPLOYMENT_TARGET = 15.0;"; }
+              return m;
+            });
+            fs.writeFileSync(p, s);
+            console.log(`Patched ${count} IPHONEOS_DEPLOYMENT_TARGET entries to 15.0`);
+          '
+
       - name: 코드 사이닝 설정 (Apple Developer Portal 연동)
         script: |
           set -euo pipefail
@@ -349,6 +383,23 @@ workflows:
         script: |
           export APP_VARIANT="development"
           npx expo prebuild --clean --platform ios
+
+      - name: Pods 최소 iOS 배포 타깃 보정 (Xcode 27.2 호환)
+        script: |
+          set -euo pipefail
+          node -e '
+            const fs = require("fs");
+            const p = "ios/Pods/Pods.xcodeproj/project.pbxproj";
+            if (!fs.existsSync(p)) process.exit(0);
+            let s = fs.readFileSync(p, "utf8");
+            let count = 0;
+            s = s.replace(/IPHONEOS_DEPLOYMENT_TARGET = (\d+(?:\.\d+)?);/g, (m, v) => {
+              if (parseFloat(v) < 15.0) { count++; return "IPHONEOS_DEPLOYMENT_TARGET = 15.0;"; }
+              return m;
+            });
+            fs.writeFileSync(p, s);
+            console.log(`Patched ${count} IPHONEOS_DEPLOYMENT_TARGET entries to 15.0`);
+          '
 
       - name: 코드 사이닝 설정 (Apple Developer Portal 연동)
         script: |
