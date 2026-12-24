@@ -83,21 +83,33 @@ workflows:
           echo "🔢 빌드 번호 설정: $EXPO_IOS_BUILD_NUMBER"
           npx expo prebuild --clean --platform ios
 
-      - name: Pods 최소 iOS 배포 타깃 보정 (Xcode 27.2 호환)
+      - name: Xcode 27.2 호환 보정 (Pods 최소 배포 타깃 / ExpoModulesJSI -quiet 제거)
         script: |
           set -euo pipefail
           node -e '
             const fs = require("fs");
-            const p = "ios/Pods/Pods.xcodeproj/project.pbxproj";
-            if (!fs.existsSync(p)) process.exit(0);
-            let s = fs.readFileSync(p, "utf8");
-            let count = 0;
-            s = s.replace(/IPHONEOS_DEPLOYMENT_TARGET = (\d+(?:\.\d+)?);/g, (m, v) => {
-              if (parseFloat(v) < 15.0) { count++; return "IPHONEOS_DEPLOYMENT_TARGET = 15.0;"; }
-              return m;
-            });
-            fs.writeFileSync(p, s);
-            console.log(`Patched ${count} IPHONEOS_DEPLOYMENT_TARGET entries to 15.0`);
+            const pbx = "ios/Pods/Pods.xcodeproj/project.pbxproj";
+            if (fs.existsSync(pbx)) {
+              let s = fs.readFileSync(pbx, "utf8");
+              let count = 0;
+              s = s.replace(/IPHONEOS_DEPLOYMENT_TARGET = (\d+(?:\.\d+)?);/g, (m, v) => {
+                if (parseFloat(v) < 15.0) { count++; return "IPHONEOS_DEPLOYMENT_TARGET = 15.0;"; }
+                return m;
+              });
+              fs.writeFileSync(pbx, s);
+              console.log(`Patched ${count} IPHONEOS_DEPLOYMENT_TARGET entries to 15.0`);
+            }
+            const jsi = "node_modules/expo-modules-jsi/apple/scripts/build-xcframework.sh";
+            if (fs.existsSync(jsi)) {
+              const orig = fs.readFileSync(jsi, "utf8");
+              const next = orig.replace(/^\s*-quiet\s*\\\r?\n/gm, "");
+              if (next !== orig) {
+                fs.writeFileSync(jsi, next);
+                console.log("Removed -quiet flag from expo-modules-jsi build-xcframework.sh");
+              } else {
+                console.log("No -quiet flag found in expo-modules-jsi build-xcframework.sh");
+              }
+            }
           '
 
       - name: 코드 사이닝 설정 (Apple Developer Portal 연동)
@@ -234,21 +246,33 @@ workflows:
           echo "🔢 빌드 번호 설정: $EXPO_IOS_BUILD_NUMBER"
           npx expo prebuild --clean --platform ios
 
-      - name: Pods 최소 iOS 배포 타깃 보정 (Xcode 27.2 호환)
+      - name: Xcode 27.2 호환 보정 (Pods 최소 배포 타깃 / ExpoModulesJSI -quiet 제거)
         script: |
           set -euo pipefail
           node -e '
             const fs = require("fs");
-            const p = "ios/Pods/Pods.xcodeproj/project.pbxproj";
-            if (!fs.existsSync(p)) process.exit(0);
-            let s = fs.readFileSync(p, "utf8");
-            let count = 0;
-            s = s.replace(/IPHONEOS_DEPLOYMENT_TARGET = (\d+(?:\.\d+)?);/g, (m, v) => {
-              if (parseFloat(v) < 15.0) { count++; return "IPHONEOS_DEPLOYMENT_TARGET = 15.0;"; }
-              return m;
-            });
-            fs.writeFileSync(p, s);
-            console.log(`Patched ${count} IPHONEOS_DEPLOYMENT_TARGET entries to 15.0`);
+            const pbx = "ios/Pods/Pods.xcodeproj/project.pbxproj";
+            if (fs.existsSync(pbx)) {
+              let s = fs.readFileSync(pbx, "utf8");
+              let count = 0;
+              s = s.replace(/IPHONEOS_DEPLOYMENT_TARGET = (\d+(?:\.\d+)?);/g, (m, v) => {
+                if (parseFloat(v) < 15.0) { count++; return "IPHONEOS_DEPLOYMENT_TARGET = 15.0;"; }
+                return m;
+              });
+              fs.writeFileSync(pbx, s);
+              console.log(`Patched ${count} IPHONEOS_DEPLOYMENT_TARGET entries to 15.0`);
+            }
+            const jsi = "node_modules/expo-modules-jsi/apple/scripts/build-xcframework.sh";
+            if (fs.existsSync(jsi)) {
+              const orig = fs.readFileSync(jsi, "utf8");
+              const next = orig.replace(/^\s*-quiet\s*\\\r?\n/gm, "");
+              if (next !== orig) {
+                fs.writeFileSync(jsi, next);
+                console.log("Removed -quiet flag from expo-modules-jsi build-xcframework.sh");
+              } else {
+                console.log("No -quiet flag found in expo-modules-jsi build-xcframework.sh");
+              }
+            }
           '
 
       - name: 코드 사이닝 설정 (Apple Developer Portal 연동)
@@ -384,21 +408,33 @@ workflows:
           export APP_VARIANT="development"
           npx expo prebuild --clean --platform ios
 
-      - name: Pods 최소 iOS 배포 타깃 보정 (Xcode 27.2 호환)
+      - name: Xcode 27.2 호환 보정 (Pods 최소 배포 타깃 / ExpoModulesJSI -quiet 제거)
         script: |
           set -euo pipefail
           node -e '
             const fs = require("fs");
-            const p = "ios/Pods/Pods.xcodeproj/project.pbxproj";
-            if (!fs.existsSync(p)) process.exit(0);
-            let s = fs.readFileSync(p, "utf8");
-            let count = 0;
-            s = s.replace(/IPHONEOS_DEPLOYMENT_TARGET = (\d+(?:\.\d+)?);/g, (m, v) => {
-              if (parseFloat(v) < 15.0) { count++; return "IPHONEOS_DEPLOYMENT_TARGET = 15.0;"; }
-              return m;
-            });
-            fs.writeFileSync(p, s);
-            console.log(`Patched ${count} IPHONEOS_DEPLOYMENT_TARGET entries to 15.0`);
+            const pbx = "ios/Pods/Pods.xcodeproj/project.pbxproj";
+            if (fs.existsSync(pbx)) {
+              let s = fs.readFileSync(pbx, "utf8");
+              let count = 0;
+              s = s.replace(/IPHONEOS_DEPLOYMENT_TARGET = (\d+(?:\.\d+)?);/g, (m, v) => {
+                if (parseFloat(v) < 15.0) { count++; return "IPHONEOS_DEPLOYMENT_TARGET = 15.0;"; }
+                return m;
+              });
+              fs.writeFileSync(pbx, s);
+              console.log(`Patched ${count} IPHONEOS_DEPLOYMENT_TARGET entries to 15.0`);
+            }
+            const jsi = "node_modules/expo-modules-jsi/apple/scripts/build-xcframework.sh";
+            if (fs.existsSync(jsi)) {
+              const orig = fs.readFileSync(jsi, "utf8");
+              const next = orig.replace(/^\s*-quiet\s*\\\r?\n/gm, "");
+              if (next !== orig) {
+                fs.writeFileSync(jsi, next);
+                console.log("Removed -quiet flag from expo-modules-jsi build-xcframework.sh");
+              } else {
+                console.log("No -quiet flag found in expo-modules-jsi build-xcframework.sh");
+              }
+            }
           '
 
       - name: 코드 사이닝 설정 (Apple Developer Portal 연동)
