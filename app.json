@@ -3,7 +3,7 @@
     "name": "유니돔",
     "slug": "unidorm",
     "version": "4.0.2",
-    "orientation": "portrait",
+    "orientation": "default",
     "scheme": "unidormapp",
     "userInterfaceStyle": "light",
     "ios": {
@@ -106,6 +106,9 @@
             "useFrameworks": "static"
           },
           "android": {
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "extraProguardRules": "-keepclassmembers class com.facebook.react.ReactActivity { androidx.activity.OnBackPressedCallback mBackPressedCallback; }\n-keep class com.swmansion.rnscreens.ScreenStack { *; }\n-keep class expo.modules.unidormsystemgestures.** { *; }",
             "extraMavenRepos": [
               "../../node_modules/@notifee/react-native/android/libs"
             ]
