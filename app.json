@@ -2,7 +2,7 @@
   "expo": {
     "name": "유니돔",
     "slug": "unidorm",
-    "version": "4.0.3",
+    "version": "4.1.0",
     "orientation": "default",
     "scheme": "unidormapp",
     "userInterfaceStyle": "light",
@@ -81,6 +81,7 @@
         }
       ],
       "@react-native-firebase/app",
+      "@react-native-firebase/crashlytics",
       "@react-native-firebase/messaging",
       "./plugins/withDefaultNotificationChannel",
       "./plugins/withAndroidReleaseSigning",
@@ -108,7 +109,7 @@
           "android": {
             "enableMinifyInReleaseBuilds": true,
             "enableShrinkResourcesInReleaseBuilds": true,
-            "extraProguardRules": "-keepclassmembers class com.facebook.react.ReactActivity { androidx.activity.OnBackPressedCallback mBackPressedCallback; }\n-keep class com.swmansion.rnscreens.ScreenStack { *; }\n-keep class expo.modules.unidormsystemgestures.** { *; }",
+            "extraProguardRules": "-keepclassmembers class com.facebook.react.ReactActivity { androidx.activity.OnBackPressedCallback mBackPressedCallback; }\n-keep class com.swmansion.rnscreens.ScreenStack { *; }\n-keep class expo.modules.unidormsystemgestures.** { *; }\n-keepattributes SourceFile,LineNumberTable\n-keep public class * extends java.lang.Exception\n-keep class com.google.firebase.** { *; }\n-dontwarn com.google.firebase.**",
             "extraMavenRepos": [
               "../../node_modules/@notifee/react-native/android/libs"
             ]
