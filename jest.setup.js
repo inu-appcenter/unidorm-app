@@ -17,15 +17,22 @@ console.warn = (...args) => {
 jest.mock('@react-native-firebase/messaging', () => {
   const instance = {
     isDeviceRegisteredForRemoteMessages: false,
+  };
+  return {
+    __esModule: true,
+    AuthorizationStatus: { AUTHORIZED: 1, PROVISIONAL: 2, DENIED: 0 },
+    getMessaging: jest.fn(() => instance),
+    isDeviceRegisteredForRemoteMessages: jest.fn((m) => Boolean(m?.isDeviceRegisteredForRemoteMessages)),
     registerDeviceForRemoteMessages: jest.fn(() => Promise.resolve()),
     requestPermission: jest.fn(() => Promise.resolve(1)),
     getAPNSToken: jest.fn(() => Promise.resolve('test-apns-token')),
     getToken: jest.fn(() => Promise.resolve('test-fcm-token')),
     onTokenRefresh: jest.fn(() => jest.fn()),
+    onMessage: jest.fn(() => jest.fn()),
+    getInitialNotification: jest.fn(() => Promise.resolve(null)),
+    onNotificationOpenedApp: jest.fn(() => jest.fn()),
+    setBackgroundMessageHandler: jest.fn(),
   };
-  const messaging = jest.fn(() => instance);
-  messaging.AuthorizationStatus = { AUTHORIZED: 1, PROVISIONAL: 2, DENIED: 0 };
-  return { __esModule: true, default: messaging };
 });
 
 jest.mock('expo-secure-store', () => ({

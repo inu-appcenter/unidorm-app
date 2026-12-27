@@ -9,7 +9,8 @@ import type WebView from "react-native-webview";
 import type { createNativeChannel } from "../../../packages/unidorm-bridge/src/adapters/native";
 
 /** The container's single WebView ref, shared by every hook. */
-export type WebViewRef = RefObject<WebView | null>;
+// react-native-webview@14.0.1 기본 제네릭(P = undefined)의 교차 타입 버그를 우회한다.
+export type WebViewRef = RefObject<WebView<object> | null>;
 
 /** The PlatformChannel bridge `WebViewContainer` builds over its WebView. */
 export type NativeBridge = ReturnType<typeof createNativeChannel>;

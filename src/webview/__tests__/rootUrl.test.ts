@@ -116,7 +116,8 @@ describe('portal URLs and the rest of the app', () => {
     ['expo-application/build/ExpoApplication.js', 'ExpoApplication'],
     ['expo-updates/build/ExpoUpdates.js', 'ExpoUpdates'],
   ])('reads the native module %s registers', (file, name) => {
-    const source = fs.readFileSync(require.resolve(file), 'utf8');
+    const modulePath = path.resolve(__dirname, '../../../node_modules', file);
+    const source = fs.readFileSync(modulePath, 'utf8');
     expect(source).toContain(`requireNativeModule('${name}')`);
   });
 });

@@ -257,7 +257,7 @@ export default function WebViewContainer({ url, mode }: Props) {
   const webViewSwipeBack = isRoot && !isMainTabPath(currentPath);
 
   const webView = (
-    <WebView
+    <WebView<object>
       hideKeyboardAccessoryView
       ref={webViewRef}
       source={{ uri: url }}
