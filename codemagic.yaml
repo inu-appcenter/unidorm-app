@@ -7,7 +7,7 @@ workflows:
       app_store_connect: appcenter
     environment:
       node: 24
-      xcode: 26.6
+      xcode: latest
       cocoapods: default
       groups:
         - ios_signing
@@ -153,8 +153,30 @@ workflows:
             --scheme "$SCHEME" \
             --config Release
 
+      - name: Firebase Crashlytics dSYM 업로드
+        script: |
+          set -euo pipefail
+          UPLOAD_BIN="$CM_BUILD_DIR/ios/Pods/FirebaseCrashlytics/upload-symbols"
+          GSP_PATH="$CM_BUILD_DIR/GoogleService-Info.plist"
+          if [ ! -f "$UPLOAD_BIN" ]; then
+            echo "⚠️ upload-symbols 바이너리를 찾을 수 없어 dSYM 업로드를 건너뜁니다: $UPLOAD_BIN"
+            exit 0
+          fi
+          if [ ! -f "$GSP_PATH" ]; then
+            echo "⚠️ GoogleService-Info.plist를 찾을 수 없어 dSYM 업로드를 건너뜁니다: $GSP_PATH"
+            exit 0
+          fi
+          DSYM_PATH=$(find "$CM_BUILD_DIR/build/ios/xcarchive" "$HOME/Library/Developer/Xcode/DerivedData" -name "*.app.dSYM" -type d 2>/dev/null | head -n 1 || true)
+          if [ -z "$DSYM_PATH" ]; then
+            echo "⚠️ .app.dSYM 경로를 찾을 수 없어 dSYM 업로드를 건너뜁니다."
+            exit 0
+          fi
+          echo "📤 dSYM 업로드: $DSYM_PATH"
+          "$UPLOAD_BIN" -gsp "$GSP_PATH" -p ios "$DSYM_PATH"
+
     artifacts:
       - build/ios/ipa/*.ipa
+      - build/ios/xcarchive/*.xcarchive/dSYMs/*.dSYM
       - /tmp/xcodebuild_logs/*.log
 
     publishing:
@@ -171,7 +193,7 @@ workflows:
       app_store_connect: appcenter
     environment:
       node: 24
-      xcode: 26.6
+      xcode: latest
       cocoapods: default
       groups:
         - ios_signing
@@ -316,8 +338,30 @@ workflows:
             --scheme "$SCHEME" \
             --config Release
 
+      - name: Firebase Crashlytics dSYM 업로드
+        script: |
+          set -euo pipefail
+          UPLOAD_BIN="$CM_BUILD_DIR/ios/Pods/FirebaseCrashlytics/upload-symbols"
+          GSP_PATH="$CM_BUILD_DIR/GoogleService-Info.plist"
+          if [ ! -f "$UPLOAD_BIN" ]; then
+            echo "⚠️ upload-symbols 바이너리를 찾을 수 없어 dSYM 업로드를 건너뜁니다: $UPLOAD_BIN"
+            exit 0
+          fi
+          if [ ! -f "$GSP_PATH" ]; then
+            echo "⚠️ GoogleService-Info.plist를 찾을 수 없어 dSYM 업로드를 건너뜁니다: $GSP_PATH"
+            exit 0
+          fi
+          DSYM_PATH=$(find "$CM_BUILD_DIR/build/ios/xcarchive" "$HOME/Library/Developer/Xcode/DerivedData" -name "*.app.dSYM" -type d 2>/dev/null | head -n 1 || true)
+          if [ -z "$DSYM_PATH" ]; then
+            echo "⚠️ .app.dSYM 경로를 찾을 수 없어 dSYM 업로드를 건너뜁니다."
+            exit 0
+          fi
+          echo "📤 dSYM 업로드: $DSYM_PATH"
+          "$UPLOAD_BIN" -gsp "$GSP_PATH" -p ios "$DSYM_PATH"
+
     artifacts:
       - build/ios/ipa/*.ipa
+      - build/ios/xcarchive/*.xcarchive/dSYMs/*.dSYM
       - /tmp/xcodebuild_logs/*.log
 
     publishing:
@@ -334,7 +378,7 @@ workflows:
       app_store_connect: appcenter
     environment:
       node: 24
-      xcode: 26.6
+      xcode: latest
       cocoapods: default
       groups:
         - ios_signing
@@ -473,6 +517,28 @@ workflows:
             --scheme "$SCHEME" \
             --config Release
 
+      - name: Firebase Crashlytics dSYM 업로드
+        script: |
+          set -euo pipefail
+          UPLOAD_BIN="$CM_BUILD_DIR/ios/Pods/FirebaseCrashlytics/upload-symbols"
+          GSP_PATH="$CM_BUILD_DIR/GoogleService-Info.plist"
+          if [ ! -f "$UPLOAD_BIN" ]; then
+            echo "⚠️ upload-symbols 바이너리를 찾을 수 없어 dSYM 업로드를 건너뜁니다: $UPLOAD_BIN"
+            exit 0
+          fi
+          if [ ! -f "$GSP_PATH" ]; then
+            echo "⚠️ GoogleService-Info.plist를 찾을 수 없어 dSYM 업로드를 건너뜁니다: $GSP_PATH"
+            exit 0
+          fi
+          DSYM_PATH=$(find "$CM_BUILD_DIR/build/ios/xcarchive" "$HOME/Library/Developer/Xcode/DerivedData" -name "*.app.dSYM" -type d 2>/dev/null | head -n 1 || true)
+          if [ -z "$DSYM_PATH" ]; then
+            echo "⚠️ .app.dSYM 경로를 찾을 수 없어 dSYM 업로드를 건너뜁니다."
+            exit 0
+          fi
+          echo "📤 dSYM 업로드: $DSYM_PATH"
+          "$UPLOAD_BIN" -gsp "$GSP_PATH" -p ios "$DSYM_PATH"
+
     artifacts:
       - build/ios/ipa/*.ipa
+      - build/ios/xcarchive/*.xcarchive/dSYMs/*.dSYM
       - /tmp/xcodebuild_logs/*.log
