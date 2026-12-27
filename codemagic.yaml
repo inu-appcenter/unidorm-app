@@ -82,6 +82,7 @@ workflows:
           export EXPO_IOS_BUILD_NUMBER="$(($BUILD_NUMBER + 15))"
           echo "🔢 빌드 번호 설정: $EXPO_IOS_BUILD_NUMBER"
           npx expo prebuild --clean --platform ios
+          ls -d ios/*.xcworkspace >/dev/null 2>&1 || { echo "❌ pod install 실패로 .xcworkspace가 생성되지 않았습니다."; exit 1; }
 
       - name: Xcode 27.2 호환 보정 (Pods 최소 배포 타깃 / ExpoModulesJSI -quiet 제거)
         script: |
@@ -157,9 +158,12 @@ workflows:
         script: |
           set -euo pipefail
           UPLOAD_BIN="$CM_BUILD_DIR/ios/Pods/FirebaseCrashlytics/upload-symbols"
-          GSP_PATH="$CM_BUILD_DIR/GoogleService-Info.plist"
           if [ ! -f "$UPLOAD_BIN" ]; then
-            echo "⚠️ upload-symbols 바이너리를 찾을 수 없어 dSYM 업로드를 건너뜁니다: $UPLOAD_BIN"
+            UPLOAD_BIN=$(find "$HOME/Library/Developer/Xcode/DerivedData" -path "*/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/upload-symbols" -type f 2>/dev/null | head -n 1 || true)
+          fi
+          GSP_PATH="$CM_BUILD_DIR/GoogleService-Info.plist"
+          if [ -z "${UPLOAD_BIN:-}" ] || [ ! -f "$UPLOAD_BIN" ]; then
+            echo "⚠️ upload-symbols 바이너리를 찾을 수 없어 dSYM 업로드를 건너뜁니다."
             exit 0
           fi
           if [ ! -f "$GSP_PATH" ]; then
@@ -171,7 +175,7 @@ workflows:
             echo "⚠️ .app.dSYM 경로를 찾을 수 없어 dSYM 업로드를 건너뜁니다."
             exit 0
           fi
-          echo "📤 dSYM 업로드: $DSYM_PATH"
+          echo "📤 dSYM 업로드 ($UPLOAD_BIN): $DSYM_PATH"
           "$UPLOAD_BIN" -gsp "$GSP_PATH" -p ios "$DSYM_PATH"
 
     artifacts:
@@ -267,6 +271,7 @@ workflows:
           export EXPO_IOS_BUILD_NUMBER="$(($BUILD_NUMBER + 15))"
           echo "🔢 빌드 번호 설정: $EXPO_IOS_BUILD_NUMBER"
           npx expo prebuild --clean --platform ios
+          ls -d ios/*.xcworkspace >/dev/null 2>&1 || { echo "❌ pod install 실패로 .xcworkspace가 생성되지 않았습니다."; exit 1; }
 
       - name: Xcode 27.2 호환 보정 (Pods 최소 배포 타깃 / ExpoModulesJSI -quiet 제거)
         script: |
@@ -342,9 +347,12 @@ workflows:
         script: |
           set -euo pipefail
           UPLOAD_BIN="$CM_BUILD_DIR/ios/Pods/FirebaseCrashlytics/upload-symbols"
-          GSP_PATH="$CM_BUILD_DIR/GoogleService-Info.plist"
           if [ ! -f "$UPLOAD_BIN" ]; then
-            echo "⚠️ upload-symbols 바이너리를 찾을 수 없어 dSYM 업로드를 건너뜁니다: $UPLOAD_BIN"
+            UPLOAD_BIN=$(find "$HOME/Library/Developer/Xcode/DerivedData" -path "*/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/upload-symbols" -type f 2>/dev/null | head -n 1 || true)
+          fi
+          GSP_PATH="$CM_BUILD_DIR/GoogleService-Info.plist"
+          if [ -z "${UPLOAD_BIN:-}" ] || [ ! -f "$UPLOAD_BIN" ]; then
+            echo "⚠️ upload-symbols 바이너리를 찾을 수 없어 dSYM 업로드를 건너뜁니다."
             exit 0
           fi
           if [ ! -f "$GSP_PATH" ]; then
@@ -356,7 +364,7 @@ workflows:
             echo "⚠️ .app.dSYM 경로를 찾을 수 없어 dSYM 업로드를 건너뜁니다."
             exit 0
           fi
-          echo "📤 dSYM 업로드: $DSYM_PATH"
+          echo "📤 dSYM 업로드 ($UPLOAD_BIN): $DSYM_PATH"
           "$UPLOAD_BIN" -gsp "$GSP_PATH" -p ios "$DSYM_PATH"
 
     artifacts:
@@ -451,6 +459,7 @@ workflows:
         script: |
           export APP_VARIANT="development"
           npx expo prebuild --clean --platform ios
+          ls -d ios/*.xcworkspace >/dev/null 2>&1 || { echo "❌ pod install 실패로 .xcworkspace가 생성되지 않았습니다."; exit 1; }
 
       - name: Xcode 27.2 호환 보정 (Pods 최소 배포 타깃 / ExpoModulesJSI -quiet 제거)
         script: |
@@ -521,9 +530,12 @@ workflows:
         script: |
           set -euo pipefail
           UPLOAD_BIN="$CM_BUILD_DIR/ios/Pods/FirebaseCrashlytics/upload-symbols"
-          GSP_PATH="$CM_BUILD_DIR/GoogleService-Info.plist"
           if [ ! -f "$UPLOAD_BIN" ]; then
-            echo "⚠️ upload-symbols 바이너리를 찾을 수 없어 dSYM 업로드를 건너뜁니다: $UPLOAD_BIN"
+            UPLOAD_BIN=$(find "$HOME/Library/Developer/Xcode/DerivedData" -path "*/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/upload-symbols" -type f 2>/dev/null | head -n 1 || true)
+          fi
+          GSP_PATH="$CM_BUILD_DIR/GoogleService-Info.plist"
+          if [ -z "${UPLOAD_BIN:-}" ] || [ ! -f "$UPLOAD_BIN" ]; then
+            echo "⚠️ upload-symbols 바이너리를 찾을 수 없어 dSYM 업로드를 건너뜁니다."
             exit 0
           fi
           if [ ! -f "$GSP_PATH" ]; then
@@ -535,7 +547,7 @@ workflows:
             echo "⚠️ .app.dSYM 경로를 찾을 수 없어 dSYM 업로드를 건너뜁니다."
             exit 0
           fi
-          echo "📤 dSYM 업로드: $DSYM_PATH"
+          echo "📤 dSYM 업로드 ($UPLOAD_BIN): $DSYM_PATH"
           "$UPLOAD_BIN" -gsp "$GSP_PATH" -p ios "$DSYM_PATH"
 
     artifacts:
