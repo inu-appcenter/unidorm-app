@@ -7,7 +7,7 @@ workflows:
       app_store_connect: appcenter
     environment:
       node: 24
-      xcode: latest
+      xcode: 26.6
       cocoapods: default
       groups:
         - ios_signing
@@ -171,7 +171,7 @@ workflows:
       app_store_connect: appcenter
     environment:
       node: 24
-      xcode: latest
+      xcode: 26.6
       cocoapods: default
       groups:
         - ios_signing
@@ -334,7 +334,7 @@ workflows:
       app_store_connect: appcenter
     environment:
       node: 24
-      xcode: latest
+      xcode: 26.6
       cocoapods: default
       groups:
         - ios_signing
