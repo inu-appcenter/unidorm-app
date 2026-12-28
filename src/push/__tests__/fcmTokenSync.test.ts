@@ -1,15 +1,14 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 let tokenRefreshCallback: ((token: string) => void) | null = null;
-jest.mock('@react-native-firebase/messaging', () => {
-  const api = {
-    onTokenRefresh: jest.fn((cb: (token: string) => void) => {
-      tokenRefreshCallback = cb;
-      return jest.fn();
-    }),
-  };
-  return { __esModule: true, default: () => api };
-});
+jest.mock('@react-native-firebase/messaging', () => ({
+  __esModule: true,
+  getMessaging: jest.fn(() => ({})),
+  onTokenRefresh: jest.fn((_m: unknown, cb: (token: string) => void) => {
+    tokenRefreshCallback = cb;
+    return jest.fn();
+  }),
+}));
 
 describe('fcmTokenSync (Web Unification)', () => {
   beforeEach(() => {
@@ -49,7 +48,7 @@ describe('fcmTokenSync (Web Unification)', () => {
       onFcmTokenRefresh,
     } = require('../fcmTokenSync') as typeof import('../fcmTokenSync');
 
-    const faultyListener = jest.fn(() => {
+    const faultyListener = jest.fn((_token: string) => {
       throw new Error('boom');
     });
     const goodListener = jest.fn();
