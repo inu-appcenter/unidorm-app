@@ -554,3 +554,160 @@ workflows:
       - build/ios/ipa/*.ipa
       - build/ios/xcarchive/*.xcarchive/dSYMs/*.dSYM
       - /tmp/xcodebuild_logs/*.log
+
+  android-dev-apk:
+    name: Android Dev APK (유니돔 Dev 수동 빌드)
+    max_build_duration: 60
+    instance_type: linux_x2
+    environment:
+      node: 24
+      java: 17
+      groups:
+        - ios_signing
+        - android_signing
+      vars:
+        APP_VARIANT: "development"
+    scripts:
+      - name: 서브모듈 초기화
+        script: |
+          git submodule update --init --recursive
+
+      - name: 의존성 설치
+        script: |
+          set -euo pipefail
+          TOKEN="${NODE_AUTH_TOKEN:-${NPM_TOKEN:-}}"
+          if [ -z "$TOKEN" ]; then
+            echo "❌ [오류] NODE_AUTH_TOKEN (또는 NPM_TOKEN) 환경 변수가 설정되지 않았습니다."
+            echo "Codemagic 웹 콘솔 > Environment variables 에서 'ios_signing' 그룹으로 read:packages 권한의 GitHub 토큰을 등록해주세요."
+            exit 1
+          fi
+          cat << EOF > .npmrc
+          @inu-appcenter:registry=https://npm.pkg.github.com
+          //npm.pkg.github.com/:_authToken=${TOKEN}
+          EOF
+          npm ci
+          rm -f .npmrc
+
+      - name: Firebase 설정 파일(google-services-dev.json) 생성
+        script: |
+          set -euo pipefail
+          if [ -z "${GOOGLE_SERVICES_DEV_JSON_BASE64:-}" ]; then
+            echo "❌ [오류] GOOGLE_SERVICES_DEV_JSON_BASE64 환경 변수가 설정되지 않았습니다."
+            echo "Codemagic 웹 콘솔 > Environment variables > 'android_signing' 그룹에 base64 인코딩된 google-services-dev.json 값을 등록해주세요."
+            exit 1
+          fi
+          echo "$GOOGLE_SERVICES_DEV_JSON_BASE64" | base64 --decode > google-services-dev.json
+
+      - name: Metro 캐시 정리 및 Expo Prebuild (Android)
+        script: |
+          set -euo pipefail
+          rm -rf "$(node -p 'require("os").tmpdir()')"/metro-*
+          unset EXPO_PUBLIC_ROOT_URL || true
+          APP_VARIANT=development npx expo prebuild --clean --platform android
+
+      - name: Android Dev APK 빌드 (arm64-v8a)
+        script: |
+          set -euo pipefail
+          unset EXPO_PUBLIC_ROOT_URL || true
+          cd android
+          APP_VARIANT=development ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
+
+      - name: 번들 무결성 검증 및 산출물 복사
+        script: |
+          set -euo pipefail
+          BUNDLE_FILE="android/app/build/generated/assets/react/release/index.android.bundle"
+          if [ -f "$BUNDLE_FILE" ]; then
+            node -e '
+              const fs = require("fs");
+              const content = fs.readFileSync(process.argv[1]).toString("latin1");
+              const missing = ["ExpoApplication", "https://unidorm.inuappcenter.kr", "https://unidorm-test.pages.dev"].filter((m) => !content.includes(m));
+              if (missing.length > 0) { console.error("Missing markers:", missing); process.exit(1); }
+              console.log("✅ 웹뷰 주소를 앱 ID로 고르는 번들 확인");
+            ' "$BUNDLE_FILE"
+          fi
+          cp android/app/build/outputs/apk/release/app-release.apk unidorm-dev-arm64.apk
+
+    artifacts:
+      - unidorm-dev-arm64.apk
+      - android/app/build/outputs/apk/release/*.apk
+
+  android-prod-aab:
+    name: Android Prod AAB & APK (Play 스토어 수동 빌드)
+    max_build_duration: 60
+    instance_type: linux_x2
+    environment:
+      node: 24
+      java: 17
+      groups:
+        - ios_signing
+        - android_signing
+      vars:
+        APP_VARIANT: "production"
+    scripts:
+      - name: 서브모듈 초기화
+        script: |
+          git submodule update --init --recursive
+
+      - name: 의존성 설치
+        script: |
+          set -euo pipefail
+          TOKEN="${NODE_AUTH_TOKEN:-${NPM_TOKEN:-}}"
+          if [ -z "$TOKEN" ]; then
+            echo "❌ [오류] NODE_AUTH_TOKEN (또는 NPM_TOKEN) 환경 변수가 설정되지 않았습니다."
+            echo "Codemagic 웹 콘솔 > Environment variables 에서 'ios_signing' 그룹으로 read:packages 권한의 GitHub 토큰을 등록해주세요."
+            exit 1
+          fi
+          cat << EOF > .npmrc
+          @inu-appcenter:registry=https://npm.pkg.github.com
+          //npm.pkg.github.com/:_authToken=${TOKEN}
+          EOF
+          npm ci
+          rm -f .npmrc
+
+      - name: Firebase 설정 파일 및 릴리스 키스토어 복원
+        script: |
+          set -euo pipefail
+          for VAR in GOOGLE_SERVICES_JSON_BASE64 ANDROID_KEYSTORE_BASE64 ANDROID_RELEASE_STORE_PASSWORD ANDROID_RELEASE_KEY_ALIAS ANDROID_RELEASE_KEY_PASSWORD; do
+            if [ -z "${!VAR:-}" ]; then
+              echo "❌ [오류] ${VAR} 환경 변수가 설정되지 않았습니다."
+              echo "Codemagic 웹 콘솔 > Environment variables > 'android_signing' 그룹에 등록해주세요."
+              exit 1
+            fi
+          done
+          echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > google-services.json
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > unidorm.jks
+
+      - name: Metro 캐시 정리 및 Expo Prebuild (Android)
+        script: |
+          set -euo pipefail
+          rm -rf "$(node -p 'require("os").tmpdir()')"/metro-*
+          unset EXPO_PUBLIC_ROOT_URL || true
+          APP_VARIANT=production npx expo prebuild --clean --platform android
+
+      - name: Android Prod AAB & APK 빌드
+        script: |
+          set -euo pipefail
+          unset EXPO_PUBLIC_ROOT_URL || true
+          cd android
+          APP_VARIANT=production ANDROID_RELEASE_STORE_FILE="$CM_BUILD_DIR/unidorm.jks" ./gradlew bundleRelease assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
+
+      - name: 번들 무결성 검증 및 산출물 복사
+        script: |
+          set -euo pipefail
+          BUNDLE_FILE="android/app/build/generated/assets/react/release/index.android.bundle"
+          if [ -f "$BUNDLE_FILE" ]; then
+            node -e '
+              const fs = require("fs");
+              const content = fs.readFileSync(process.argv[1]).toString("latin1");
+              const missing = ["ExpoApplication", "https://unidorm.inuappcenter.kr", "https://unidorm-test.pages.dev"].filter((m) => !content.includes(m));
+              if (missing.length > 0) { console.error("Missing markers:", missing); process.exit(1); }
+              console.log("✅ 웹뷰 주소를 앱 ID로 고르는 번들 확인");
+            ' "$BUNDLE_FILE"
+          fi
+          cp android/app/build/outputs/bundle/release/app-release.aab unidorm-prod.aab
+          cp android/app/build/outputs/apk/release/app-release.apk unidorm-prod.apk
+          rm -f unidorm.jks
+
+    artifacts:
+      - unidorm-prod.aab
+      - unidorm-prod.apk
