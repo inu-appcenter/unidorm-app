@@ -1,0 +1,108 @@
+name: OTA (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        description: "OTA 대상 채널 (development | production)"
+        required: true
+        type: string
+      dry_run:
+        description: "번들 생성·검증만 수행하고 게시하지 않음"
+        required: false
+        default: false
+        type: boolean
+      force_ota:
+        description: "변경 파일 가드를 무시하고 강제 발행"
+        required: false
+        default: false
+        type: boolean
+      before_sha:
+        description: "비교 기준 커밋 SHA"
+        required: false
+        default: ""
+        type: string
+      event_name:
+        description: "트리거 이벤트 이름"
+        required: false
+        default: "push"
+        type: string
+    secrets:
+      EXPO_TOKEN:
+        description: "Expo EAS Update 발행용 토큰"
+        required: false
+
+jobs:
+  ota:
+    name: OTA (${{ inputs.channel }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          registry-url: "https://npm.pkg.github.com"
+
+      - name: 가드 1 — OTA 발행 자격 판별
+        id: eligibility
+        run: |
+          node ./scripts/check-ota-eligibility.js \
+            --base "${{ inputs.before_sha }}" \
+            --head "${{ github.sha }}" \
+            --event "${{ inputs.event_name }}" \
+            --force "${{ inputs.force_ota }}"
+
+      - name: 가드 2 — EXPO_TOKEN 등록 확인
+        if: steps.eligibility.outputs.should_publish == 'true' && !inputs.dry_run
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::error::EXPO_TOKEN 시크릿이 설정되지 않았습니다. GitHub 저장소 Settings > Secrets and variables > Actions에 EXPO_TOKEN을 등록하세요."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        if: steps.eligibility.outputs.should_publish == 'true'
+        run: npm ci
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 가드 3 — Expo 의존성 점검
+        if: steps.eligibility.outputs.should_publish == 'true'
+        run: npm run check:deps
+
+      - name: 가드 3 — Lint
+        if: steps.eligibility.outputs.should_publish == 'true'
+        run: npm run lint
+
+      - name: 가드 3 — Typecheck
+        if: steps.eligibility.outputs.should_publish == 'true'
+        run: npm run typecheck
+
+      - name: 가드 3 — Test
+        if: steps.eligibility.outputs.should_publish == 'true'
+        run: npm test -- --ci
+
+      - name: 가드 4 — 번들 생성·검증 (dry-run)
+        if: steps.eligibility.outputs.should_publish == 'true' && inputs.dry_run
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node ./scripts/publish-ota.js --channel "${{ inputs.channel }}" --dry-run
+
+      - name: 가드 4 — 번들 생성·검증 및 OTA 게시
+        if: steps.eligibility.outputs.should_publish == 'true' && !inputs.dry_run
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node ./scripts/publish-ota.js --channel "${{ inputs.channel }}"
