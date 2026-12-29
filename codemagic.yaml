@@ -597,6 +597,9 @@ workflows:
             exit 1
           fi
           node -e 'require("fs").writeFileSync("google-services-dev.json", Buffer.from(process.env.GOOGLE_SERVICES_DEV_JSON_BASE64, "base64"))'
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            node -e 'require("fs").writeFileSync("unidorm.jks", Buffer.from(process.env.ANDROID_KEYSTORE_BASE64, "base64"))'
+          fi
 
       - name: Metro 캐시 정리 및 Expo Prebuild (Android)
         script: |
@@ -610,7 +613,7 @@ workflows:
           set -euo pipefail
           unset EXPO_PUBLIC_ROOT_URL || true
           cd android
-          APP_VARIANT=development ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
+          APP_VARIANT=development ANDROID_RELEASE_STORE_FILE="$CM_BUILD_DIR/unidorm.jks" ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
 
       - name: 번들 무결성 검증 및 산출물 복사
         script: |
@@ -626,6 +629,7 @@ workflows:
             ' "$BUNDLE_FILE"
           fi
           cp android/app/build/outputs/apk/release/app-release.apk unidorm-dev-arm64.apk
+          rm -f unidorm.jks
 
     artifacts:
       - unidorm-dev-arm64.apk
