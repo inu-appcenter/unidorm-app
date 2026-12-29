@@ -1,0 +1,32 @@
+name: OTA (Production)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "번들 생성·검증만 수행하고 게시하지 않음"
+        required: false
+        default: false
+        type: boolean
+      force_ota:
+        description: "변경 파일 가드를 무시하고 강제 발행"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: ota-production
+  cancel-in-progress: false
+
+jobs:
+  publish-prod:
+    uses: ./.github/workflows/ota-reusable.yml
+    with:
+      channel: production
+      dry_run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+      force_ota: ${{ github.event_name == 'workflow_dispatch' && inputs.force_ota || false }}
+      before_sha: ${{ github.event.before || '' }}
+      event_name: ${{ github.event_name }}
+    secrets: inherit
