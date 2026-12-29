@@ -116,6 +116,13 @@ describe('resolveDeepLink', () => {
     expect(resolveDeepLink('unidorm:///')).toBeNull();
   });
 
+  it('rejects protocol-relative and backslash open-redirect attempts', () => {
+    expect(resolveDeepLink('//evil.com/phishing')).toBeNull();
+    expect(resolveDeepLink('/\\evil.com/phishing')).toBeNull();
+    expect(resolveDeepLink('unidormapp:////evil.com')).toBeNull();
+    expect(resolveDeepLink('unidormapp://widget//evil.com')).toBeNull();
+  });
+
   it('ignores other hosts, unrecognised schemes and invalid URLs', () => {
     expect(resolveDeepLink('https://inu.ac.kr/notice/1')).toBeNull();
     expect(resolveDeepLink('https://evil.example.com/home')).toBeNull();

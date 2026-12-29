@@ -49,28 +49,40 @@ export function useLoadRequestGuard(devLoadUrlRef: RefObject<string | null>) {
         return true;
       }
 
-      let host = "";
+      let parsed: URL | null = null;
       try {
-        host = new URL(target).host;
+        parsed = new URL(target);
       } catch {
-        // Non-standard scheme (mailto:, tel:, intent:, market:, blob:) -> hand off.
-        if (!/^https?:/i.test(target)) {
-          Linking.openURL(target).catch(() => {});
-          return false;
-        }
+        parsed = null;
       }
 
-      // Android downloads are not surfaced via onFileDownload — catch them here.
+      if (!parsed) {
+        return false;
+      }
+
+      // Non-http(s) scheme: allow explicit external handoff only for tel/mailto,
+      // block script/data/unknown schemes inside the WebView.
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+        if (parsed.protocol === "tel:" || parsed.protocol === "mailto:") {
+          Linking.openURL(target).catch(() => {});
+        }
+        return false;
+      }
+
+      const { host } = parsed;
+
+      // Any off-portal navigation opens in the system browser (spec §6.4).
+      if (host !== PORTAL_HOST) {
+        Linking.openURL(target).catch(() => {});
+        return false;
+      }
+
+      // Android downloads are not surfaced via onFileDownload — catch portal downloads here.
       if (Platform.OS === "android" && looksLikeDownload(target)) {
         void saveDownload(target);
         return false;
       }
 
-      // Any off-portal navigation opens in the system browser (spec §6.4).
-      if (host && host !== PORTAL_HOST) {
-        Linking.openURL(target).catch(() => {});
-        return false;
-      }
       return true;
     },
     [devLoadUrlRef],

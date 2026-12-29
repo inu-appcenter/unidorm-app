@@ -38,11 +38,8 @@ function isDeepLinkHost(host: string): boolean {
  * hand this hook either the whole URL or just its path (`/widget/timetable`),
  * and a bare path doesn't parse.
  */
-function widgetPortalPath(url: string): string | null {
-  const match = /^(?:unidormapp:\/\/|\/)?widget(?=[/?#]|$)(.*)$/.exec(url);
-  if (!match) return null;
-  const rest = match[1];
-  return rest.startsWith('/') ? rest : `/${rest}`;
+function isSafeRelativePath(path: string): boolean {
+  return path.startsWith('/') && !path.startsWith('//') && !path.startsWith('/\\');
 }
 
 /** True for the static pages a deep link must hand back to a browser. */
@@ -72,14 +69,19 @@ export function resolveDeepLink(url: string): NavIntent | null {
   // Widget links (`unidormapp://widget/...`, `/widget/...`) first: the
   // bare-path and custom-scheme branches below would otherwise pass the
   // `widget` prefix straight through as a portal path.
-  const widgetPath = widgetPortalPath(url);
-  if (widgetPath !== null) return intentForPortalPath(widgetPath);
+  const widgetMatch = /^(?:unidormapp:\/\/|\/)?widget(?=[/?#]|$)(.*)$/.exec(url);
+  if (widgetMatch) {
+    const rest = widgetMatch[1];
+    const candidate = rest.startsWith('/') ? rest : `/${rest}`;
+    if (!isSafeRelativePath(candidate)) return null;
+    return intentForPortalPath(candidate);
+  }
 
   // Bare paths (`/home/...`, `/roommate/...`), as an Ongoing-activity tap sends.
   // Ignore plain root `/` passed by Expo Router on normal app launch so it does
   // not trigger handleNavIntent -> deferLaunchApply() and block launch OTA.
   if (url.startsWith('/')) {
-    if (url === '/') return null;
+    if (url === '/' || !isSafeRelativePath(url)) return null;
     return intentForPortalPath(url);
   }
 
@@ -88,7 +90,7 @@ export function resolveDeepLink(url: string): NavIntent | null {
     try {
       const stripped = url.replace(/^(unidormapp|unidorm):\/\//i, '');
       const pathWithSlash = stripped.startsWith('/') ? stripped : `/${stripped}`;
-      if (pathWithSlash === '/') return null;
+      if (pathWithSlash === '/' || !isSafeRelativePath(pathWithSlash)) return null;
       return intentForPortalPath(pathWithSlash);
     } catch {
       return null;
