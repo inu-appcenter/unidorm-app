@@ -1,9 +1,23 @@
 import { describe, it, expect } from '@jest/globals';
-import { fileNameFromUrl } from '../fileName';
+import { fileNameFromUrl, sanitizeFileName } from '../fileName';
+
+describe('sanitizeFileName', () => {
+  it('strips traversal sequences, path separators, and control chars', () => {
+    expect(sanitizeFileName('../../etc/passwd')).toBe('etc_passwd');
+    expect(sanitizeFileName('a\\b\\c.pdf')).toBe('a_b_c.pdf');
+    expect(sanitizeFileName('..hidden')).toBe('hidden');
+    expect(sanitizeFileName('bad\u0000name.txt')).toBe('badname.txt');
+    expect(sanitizeFileName('')).toBe('download');
+  });
+});
 
 describe('fileNameFromUrl', () => {
   it('takes the last path segment', () => {
     expect(fileNameFromUrl('https://unidorm.inuappcenter.kr/files/report.pdf')).toBe('report.pdf');
+  });
+
+  it('sanitizes percent-encoded path traversal segments', () => {
+    expect(fileNameFromUrl('https://unidorm.inuappcenter.kr/files/..%2F..%2Fsecret.pdf')).toBe('secret.pdf');
   });
 
   it('ignores the query string', () => {

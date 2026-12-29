@@ -17,6 +17,7 @@
  * to waiting for the next `syncTokenInfo`.
  */
 import type { TokenInfoPayload } from '../../packages/unidorm-bridge/src/messages';
+import { jwtExpiryNaive } from '../native/authTokens';
 
 /** Out-of-band marker, peeled off in `WebViewContainer` before the bridge channel parses the message. */
 export const TOKEN_PROBE_MARKER = '__unidormTokenProbe';
@@ -33,6 +34,11 @@ export const TOKEN_PROBE_MARKER = '__unidormTokenProbe';
 export const TOKEN_PROBE_SCRIPT =
   '(function(){try{' +
   "var t=window.localStorage.getItem('tokenInfo');" +
+  'if(!t){' +
+  "var a=window.localStorage.getItem('accessToken');" +
+  "var r=window.localStorage.getItem('refreshToken');" +
+  "if(a){t=JSON.stringify({accessToken:a,refreshToken:r||''});}" +
+  '}' +
   'window.ReactNativeWebView.postMessage(JSON.stringify({' +
   TOKEN_PROBE_MARKER +
   ':t}));' +
@@ -58,6 +64,29 @@ function isTokenInfo(value: unknown): value is TokenInfoPayload {
  *   (logged out, or storage in a shape we don't recognise).
  * - `{ token }` — the web's current pair.
  */
+function normalizeProbedToken(parsed: unknown): TokenInfoPayload | null {
+  if (isTokenInfo(parsed)) return parsed;
+  if (typeof parsed !== 'object' || parsed === null) return null;
+  const v = parsed as Record<string, unknown>;
+  if (typeof v.accessToken !== 'string' || v.accessToken.length === 0) return null;
+  const refreshToken = typeof v.refreshToken === 'string' ? v.refreshToken : '';
+  const accessTokenExpiredTime =
+    typeof v.accessTokenExpiredTime === 'string' && v.accessTokenExpiredTime.length > 0
+      ? v.accessTokenExpiredTime
+      : (jwtExpiryNaive(v.accessToken) ?? '');
+  const refreshTokenExpiredTime =
+    typeof v.refreshTokenExpiredTime === 'string' && v.refreshTokenExpiredTime.length > 0
+      ? v.refreshTokenExpiredTime
+      : (refreshToken ? (jwtExpiryNaive(refreshToken) ?? '') : '');
+  if (!accessTokenExpiredTime) return null;
+  return {
+    accessToken: v.accessToken,
+    refreshToken,
+    accessTokenExpiredTime,
+    refreshTokenExpiredTime,
+  };
+}
+
 export function parseTokenProbe(raw: string): { token: TokenInfoPayload | null } | undefined {
   if (!raw.includes(TOKEN_PROBE_MARKER)) return undefined;
   let data: unknown;
@@ -72,7 +101,7 @@ export function parseTokenProbe(raw: string): { token: TokenInfoPayload | null }
   if (typeof stored !== 'string') return { token: null };
   try {
     const parsed: unknown = JSON.parse(stored);
-    return { token: isTokenInfo(parsed) ? parsed : null };
+    return { token: normalizeProbedToken(parsed) };
   } catch {
     return { token: null };
   }

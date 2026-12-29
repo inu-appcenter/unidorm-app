@@ -13,10 +13,19 @@ import { Platform } from 'react-native';
 import ReactNativeBlobUtil from 'react-native-blob-util';
 import { nativeAlert } from '../../modules/unidorm-native-dialog';
 import { STRINGS } from '../webview/constants';
-import { fileNameFromUrl } from './fileName';
+import { fileNameFromUrl, sanitizeFileName } from './fileName';
 
 function notifyComplete(): void {
   nativeAlert(STRINGS.download.title, STRINGS.download.message);
+}
+
+function isDownloadableHttpUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -24,7 +33,13 @@ function notifyComplete(): void {
  * storage + notification) or to the iOS document directory.
  */
 export async function saveDownload(url: string, suggestedName?: string): Promise<void> {
-  const filename = suggestedName || fileNameFromUrl(url);
+  if (!isDownloadableHttpUrl(url)) {
+    console.warn('[downloads] rejected non-http(s) url', url);
+    return;
+  }
+  const filename = suggestedName
+    ? sanitizeFileName(suggestedName)
+    : fileNameFromUrl(url);
 
   try {
     if (Platform.OS === 'android') {

@@ -31,9 +31,39 @@ describe('TOKEN_PROBE_SCRIPT', () => {
     new Function('window', TOKEN_PROBE_SCRIPT)(window);
     expect(posted).toEqual([reply('{"a":1}')]);
   });
+  it('falls back to individual accessToken/refreshToken keys used by UNIDorm-web', () => {
+    const posted: string[] = [];
+    const window = {
+      localStorage: {
+        getItem: (key: string) => {
+          if (key === 'accessToken') return 'acc-1';
+          if (key === 'refreshToken') return 'ref-1';
+          return null;
+        },
+      },
+      ReactNativeWebView: { postMessage: (m: string) => posted.push(m) },
+    };
+    new Function('window', TOKEN_PROBE_SCRIPT)(window);
+    expect(posted).toEqual([reply('{"accessToken":"acc-1","refreshToken":"ref-1"}')]);
+  });
 });
 
 describe('parseTokenProbe', () => {
+  it('normalizes individual accessToken/refreshToken keys by decoding JWT exp', () => {
+    const makeJwt = (expSec: number) => {
+      const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+      const body = Buffer.from(JSON.stringify({ exp: expSec })).toString('base64url');
+      return `${header}.${body}.sig`;
+    };
+    const accessToken = makeJwt(1800000000);
+    const refreshToken = makeJwt(1802592000);
+    const res = parseTokenProbe(reply(JSON.stringify({ accessToken, refreshToken })));
+    expect(res?.token?.accessToken).toBe(accessToken);
+    expect(res?.token?.refreshToken).toBe(refreshToken);
+    expect(res?.token?.accessTokenExpiredTime).toBeTruthy();
+    expect(res?.token?.refreshTokenExpiredTime).toBeTruthy();
+  });
+
   it('ignores messages that are not probe replies', () => {
     expect(parseTokenProbe('{"event":"routeChange","value":"/","v":1}')).toBeUndefined();
     expect(parseTokenProbe('not json')).toBeUndefined();
