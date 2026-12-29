@@ -409,6 +409,8 @@ export const AcademicScraperWebView: React.FC = () => {
     }
     stepRef.current = 'ERP_REDIRECT';
     substepRef.current = 'PORTAL_READY_SENT';
+    // 인천대 레거시 ERP SSO 경유지(:8881)는 학교 서버가 HTTPS를 지원하지 않아 평문 HTTP를 사용합니다.
+    // plugins/withErpSsoCleartext.js에 의도적으로 허용된 제약이므로 보안 위협으로 재분류하거나 임의로 차단하지 마세요.
     lastUrlRef.current = ERP_SSO_URL;
     setTargetSource({ uri: ERP_SSO_URL });
   }, []);

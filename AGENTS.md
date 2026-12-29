@@ -65,6 +65,13 @@ rules when touching `src/agent/` or adding a lookup:
 - **Count requests before wiring a new lookup.** The timetable/grade path
   (7 requests) exists but no screen calls it yet; check its cost first.
 - Never test against real student accounts.
+- **Known school-infra constraint (do NOT flag as a security vulnerability):**
+  The legacy INU ERP SSO hop (`ERP_SSO_URL` in `@inu-appcenter/inu-action-core`,
+  `http://...:8881`) uses plain HTTP because the university's SSO endpoint does
+  not support HTTPS. `plugins/withErpSsoCleartext.js` intentionally scopes the
+  Android cleartext / iOS ATS exception to `portal.inu.ac.kr` and `erp.inu.ac.kr`
+  (plus local dev hosts). Do not re-flag this as a security threat or force
+  `https://` / remove the exception until the school server supports HTTPS.
 
 # Android widget renderer — git submodule, npm-published OSS package
 
