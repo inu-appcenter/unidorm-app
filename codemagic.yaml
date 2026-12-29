@@ -558,7 +558,7 @@ workflows:
   android-dev-apk:
     name: Android Dev APK (유니돔 Dev 수동 빌드)
     max_build_duration: 60
-    instance_type: linux_x2
+    instance_type: mac_mini_m2
     environment:
       node: 24
       java: 17
@@ -596,7 +596,7 @@ workflows:
             echo "Codemagic 웹 콘솔 > Environment variables > 'android_signing' 그룹에 base64 인코딩된 google-services-dev.json 값을 등록해주세요."
             exit 1
           fi
-          echo "$GOOGLE_SERVICES_DEV_JSON_BASE64" | base64 --decode > google-services-dev.json
+          node -e 'require("fs").writeFileSync("google-services-dev.json", Buffer.from(process.env.GOOGLE_SERVICES_DEV_JSON_BASE64, "base64"))'
 
       - name: Metro 캐시 정리 및 Expo Prebuild (Android)
         script: |
@@ -634,7 +634,7 @@ workflows:
   android-prod-aab:
     name: Android Prod AAB & APK (Play 스토어 수동 빌드)
     max_build_duration: 60
-    instance_type: linux_x2
+    instance_type: mac_mini_m2
     environment:
       node: 24
       java: 17
@@ -674,8 +674,8 @@ workflows:
               exit 1
             fi
           done
-          echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > google-services.json
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > unidorm.jks
+          node -e 'require("fs").writeFileSync("google-services.json", Buffer.from(process.env.GOOGLE_SERVICES_JSON_BASE64, "base64"))'
+          node -e 'require("fs").writeFileSync("unidorm.jks", Buffer.from(process.env.ANDROID_KEYSTORE_BASE64, "base64"))'
 
       - name: Metro 캐시 정리 및 Expo Prebuild (Android)
         script: |
