@@ -4,6 +4,7 @@ import * as ScreenCapture from 'expo-screen-capture';
 import { PortalSecureStore } from './secureStore';
 import { fetchAcademicInfoLocally } from './academicWorker';
 import { executeAgentAction } from './agentActionExecutor';
+import { recordScrapeSuccess } from './portalRequestGuard';
 
 export interface AgentBridgeResponse {
   type: string;
@@ -67,6 +68,7 @@ export async function handleAgentBridgeMessage(
       try {
         const { studentId, password } = payload || {};
         await PortalSecureStore.saveCredentials({ studentId, password });
+        recordScrapeSuccess();
         sendWrappedResponse({
           type: 'savePortalAccountResult',
           success: true,
@@ -158,12 +160,17 @@ export async function handleAgentBridgeMessage(
         const cleanUrl = targetUrl.trim();
         console.log('[agentBridgeHandler] Handling navigation/openUrl:', cleanUrl);
         try {
-          if (cleanUrl.startsWith('tel:') || cleanUrl.startsWith('mailto:')) {
+          if (/^(tel:|mailto:|https?:\/\/)/i.test(cleanUrl)) {
             await Linking.openURL(cleanUrl);
-          } else if (cleanUrl.startsWith('http://') || cleanUrl.startsWith('https://')) {
-            await Linking.openURL(cleanUrl);
-          } else {
+          } else if (
+            cleanUrl.startsWith('/') &&
+            !cleanUrl.startsWith('//') &&
+            !cleanUrl.startsWith('/\\') &&
+            !/[\u0000-\u001f\u007f]/.test(cleanUrl)
+          ) {
             router.push(cleanUrl as any);
+          } else {
+            throw new Error('허용되지 않은 URL 또는 경로입니다.');
           }
           sendWrappedResponse({
             type: `${type}Result`,

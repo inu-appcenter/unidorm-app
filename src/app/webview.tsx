@@ -12,10 +12,21 @@ import * as ScreenCapture from 'expo-screen-capture';
 import WebViewContainer from '../components/WebViewContainer';
 import { PORTAL_HOST } from '../webview/constants';
 
-/** True when `url` points at the portal host and is therefore safe to host. */
+/** True when `url` points at the portal host over HTTPS and is therefore safe to host. */
 function isPortalUrl(url: string): boolean {
   try {
-    return new URL(url).host === PORTAL_HOST;
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' && parsed.host === PORTAL_HOST;
+  } catch {
+    return false;
+  }
+}
+
+/** True when `url` uses a safe external web scheme before delegating to the OS. */
+function isSafeExternalUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
   } catch {
     return false;
   }
@@ -49,7 +60,7 @@ export default function WebViewScreen() {
   // off-portal URL slips through, hand it to the system browser and pop back.
   useEffect(() => {
     if (!valid) {
-      if (target) Linking.openURL(target).catch(() => {});
+      if (target && isSafeExternalUrl(target)) Linking.openURL(target).catch(() => {});
       if (router.canGoBack()) router.back();
     }
   }, [router, target, valid]);

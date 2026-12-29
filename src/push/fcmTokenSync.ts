@@ -9,7 +9,7 @@
  * the new token to active WebViews, eliminating native direct HTTP calls
  * and preventing duplicate registration race conditions.
  */
-import messaging from '@react-native-firebase/messaging';
+import { getMessaging, onTokenRefresh } from '@react-native-firebase/messaging';
 
 type TokenRefreshListener = (token: string) => void;
 
@@ -55,7 +55,7 @@ export function broadcastFcmToken(token: string): void {
 export function registerFcmTokenRotationListener(): void {
   if (rotationRegistered) return;
   rotationRegistered = true;
-  messaging().onTokenRefresh((token) => {
+  onTokenRefresh(getMessaging(), (token: string) => {
     broadcastFcmToken(token);
   });
 }

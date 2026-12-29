@@ -13,7 +13,20 @@
  *  - Deep-link into the portal when a notification is tapped (push-tap routing).
  */
 import { Platform } from 'react-native';
-import messaging from '@react-native-firebase/messaging';
+import {
+  AuthorizationStatus,
+  getAPNSToken,
+  getInitialNotification,
+  getMessaging,
+  getToken,
+  isDeviceRegisteredForRemoteMessages,
+  onMessage,
+  onNotificationOpenedApp,
+  registerDeviceForRemoteMessages,
+  requestPermission,
+  setBackgroundMessageHandler,
+  type RemoteMessage,
+} from '@react-native-firebase/messaging';
 import notifee, {
   AndroidGroupAlertBehavior,
   AndroidImportance,
@@ -95,19 +108,20 @@ export async function requestNotificationPermission(): Promise<boolean> {
   }
 
   // iOS: 선제적으로 원격 알림(APNs) 등록을 먼저 트리거하여 백그라운드에서 APNs 토큰 발급 절차를 시작함
+  const m = getMessaging();
   try {
-    if (!messaging().isDeviceRegisteredForRemoteMessages) {
-      await messaging().registerDeviceForRemoteMessages();
+    if (!isDeviceRegisteredForRemoteMessages(m)) {
+      await registerDeviceForRemoteMessages(m);
     }
   } catch (err) {
     console.warn('[fcm] registerDeviceForRemoteMessages failed', err);
   }
 
   // iOS: request alert + badge + sound
-  const status = await messaging().requestPermission();
+  const status = await requestPermission(m);
   const granted =
-    status === messaging.AuthorizationStatus.AUTHORIZED ||
-    status === messaging.AuthorizationStatus.PROVISIONAL;
+    status === AuthorizationStatus.AUTHORIZED ||
+    status === AuthorizationStatus.PROVISIONAL;
 
   // 권한 승인이 확인되면 지연 없이 즉시 토큰을 발급받아 등록된 웹뷰들에 브로드캐스트
   if (granted) {
@@ -131,11 +145,12 @@ export async function requestNotificationPermission(): Promise<boolean> {
  * e.g. APNs token still pending on iOS). Swift ref: `fetchFcmToken(retry:)`.
  */
 export async function getFcmTokenWithRetry(retries = 5, delayMs = 1000): Promise<string | null> {
+  const m = getMessaging();
   // iOS에서 원격 알림이 등록되지 않은 경우 등록 시도
   if (Platform.OS === 'ios') {
     try {
-      if (!messaging().isDeviceRegisteredForRemoteMessages) {
-        await messaging().registerDeviceForRemoteMessages();
+      if (!isDeviceRegisteredForRemoteMessages(m)) {
+        await registerDeviceForRemoteMessages(m);
       }
     } catch (err) {
       console.warn('[fcm] registerDeviceForRemoteMessages in getToken failed', err);
@@ -147,7 +162,7 @@ export async function getFcmTokenWithRetry(retries = 5, delayMs = 1000): Promise
       // iOS의 경우 APNs 토큰이 준비되었는지 먼저 확인 (준비되지 않은 상태에서 getToken 호출 시 에러 방지)
       if (Platform.OS === 'ios') {
         try {
-          const apnsToken = await messaging().getAPNSToken();
+          const apnsToken = await getAPNSToken(m);
           if (!apnsToken && attempt < retries - 1) {
             await sleep(delayMs);
             continue;
@@ -157,7 +172,7 @@ export async function getFcmTokenWithRetry(retries = 5, delayMs = 1000): Promise
         }
       }
 
-      const token = await messaging().getToken();
+      const token = await getToken(m);
       if (token) return token;
     } catch (err) {
       console.warn(`[fcm] getToken attempt ${attempt + 1} failed`, err);
@@ -383,7 +398,7 @@ async function pruneChatGroupSummary(data?: Record<string, unknown>): Promise<vo
 
 /** Display foreground messages as banners. Returns an unsubscribe function. */
 export function setupForegroundNotifications(): () => void {
-  return messaging().onMessage(async (remoteMessage) => {
+  return onMessage(getMessaging(), async (remoteMessage: RemoteMessage) => {
     await handleDisplayNotification(remoteMessage);
   });
 }
@@ -402,7 +417,7 @@ export async function getInitialNavIntent(): Promise<NavIntent | null> {
   const queued = consumePending();
   if (queued) return queued;
 
-  const fcm = await messaging().getInitialNotification();
+  const fcm = await getInitialNotification(getMessaging());
   if (fcm && !isDuplicate(fcm.messageId)) {
     const intent = resolveNavIntent(fcm.data);
     if (intent) return intent;
@@ -423,7 +438,7 @@ export async function getInitialNavIntent(): Promise<NavIntent | null> {
  */
 export function subscribeNotificationOpen(cb: (intent: NavIntent) => void): () => void {
   const unsubQueue = subscribe(cb);
-  const unsubFcm = messaging().onNotificationOpenedApp((remoteMessage) => {
+  const unsubFcm = onNotificationOpenedApp(getMessaging(), (remoteMessage: RemoteMessage) => {
     if (isDuplicate(remoteMessage.messageId)) return;
     const intent = resolveNavIntent(remoteMessage.data);
     if (intent) deliver(intent);
@@ -475,7 +490,7 @@ export function registerBackgroundHandlers(): void {
   // Data-only messages while backgrounded. The OS renders `notification`
   // payloads itself; nothing extra to do here, but the handler must exist.
   // We manually handle data-only notifications (i.e. remoteMessage.notification is undefined).
-  messaging().setBackgroundMessageHandler(async (remoteMessage) => {
+  setBackgroundMessageHandler(getMessaging(), async (remoteMessage: RemoteMessage) => {
     if (!remoteMessage.notification) {
       await handleDisplayNotification(remoteMessage);
     }

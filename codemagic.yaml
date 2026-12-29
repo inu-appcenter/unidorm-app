@@ -21,7 +21,19 @@ workflows:
 
       - name: 의존성 설치
         script: |
+          set -euo pipefail
+          TOKEN="${NODE_AUTH_TOKEN:-${NPM_TOKEN:-}}"
+          if [ -z "$TOKEN" ]; then
+            echo "❌ [오류] NODE_AUTH_TOKEN (또는 NPM_TOKEN) 환경 변수가 설정되지 않았습니다."
+            echo "Codemagic 웹 콘솔 > Environment variables 에서 'ios_signing' 그룹으로 read:packages 권한의 GitHub 토큰을 등록해주세요."
+            exit 1
+          fi
+          cat << EOF > .npmrc
+          @inu-appcenter:registry=https://npm.pkg.github.com
+          //npm.pkg.github.com/:_authToken=${TOKEN}
+          EOF
           npm ci
+          rm -f .npmrc
 
       # 웹뷰 주소는 앱의 번들 ID로 정해진다(src/webview/rootUrl.ts). 여기서는 캐시만 비운다.
       - name: Metro 캐시 정리
@@ -70,6 +82,36 @@ workflows:
           export EXPO_IOS_BUILD_NUMBER="$(($BUILD_NUMBER + 15))"
           echo "🔢 빌드 번호 설정: $EXPO_IOS_BUILD_NUMBER"
           npx expo prebuild --clean --platform ios
+          ls -d ios/*.xcworkspace >/dev/null 2>&1 || { echo "❌ pod install 실패로 .xcworkspace가 생성되지 않았습니다."; exit 1; }
+
+      - name: Xcode 27.2 호환 보정 (Pods 최소 배포 타깃 / ExpoModulesJSI -quiet 제거)
+        script: |
+          set -euo pipefail
+          node -e '
+            const fs = require("fs");
+            const pbx = "ios/Pods/Pods.xcodeproj/project.pbxproj";
+            if (fs.existsSync(pbx)) {
+              let s = fs.readFileSync(pbx, "utf8");
+              let count = 0;
+              s = s.replace(/IPHONEOS_DEPLOYMENT_TARGET = (\d+(?:\.\d+)?);/g, (m, v) => {
+                if (parseFloat(v) < 15.0) { count++; return "IPHONEOS_DEPLOYMENT_TARGET = 15.0;"; }
+                return m;
+              });
+              fs.writeFileSync(pbx, s);
+              console.log(`Patched ${count} IPHONEOS_DEPLOYMENT_TARGET entries to 15.0`);
+            }
+            const jsi = "node_modules/expo-modules-jsi/apple/scripts/build-xcframework.sh";
+            if (fs.existsSync(jsi)) {
+              const orig = fs.readFileSync(jsi, "utf8");
+              const next = orig.replace(/^\s*-quiet\s*\\\r?\n/gm, "");
+              if (next !== orig) {
+                fs.writeFileSync(jsi, next);
+                console.log("Removed -quiet flag from expo-modules-jsi build-xcframework.sh");
+              } else {
+                console.log("No -quiet flag found in expo-modules-jsi build-xcframework.sh");
+              }
+            }
+          '
 
       - name: 코드 사이닝 설정 (Apple Developer Portal 연동)
         script: |
@@ -112,8 +154,33 @@ workflows:
             --scheme "$SCHEME" \
             --config Release
 
+      - name: Firebase Crashlytics dSYM 업로드
+        script: |
+          set -euo pipefail
+          UPLOAD_BIN="$CM_BUILD_DIR/ios/Pods/FirebaseCrashlytics/upload-symbols"
+          if [ ! -f "$UPLOAD_BIN" ]; then
+            UPLOAD_BIN=$(find "$HOME/Library/Developer/Xcode/DerivedData" -path "*/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/upload-symbols" -type f 2>/dev/null | head -n 1 || true)
+          fi
+          GSP_PATH="$CM_BUILD_DIR/GoogleService-Info.plist"
+          if [ -z "${UPLOAD_BIN:-}" ] || [ ! -f "$UPLOAD_BIN" ]; then
+            echo "⚠️ upload-symbols 바이너리를 찾을 수 없어 dSYM 업로드를 건너뜁니다."
+            exit 0
+          fi
+          if [ ! -f "$GSP_PATH" ]; then
+            echo "⚠️ GoogleService-Info.plist를 찾을 수 없어 dSYM 업로드를 건너뜁니다: $GSP_PATH"
+            exit 0
+          fi
+          DSYM_PATH=$(find "$CM_BUILD_DIR/build/ios/xcarchive" "$HOME/Library/Developer/Xcode/DerivedData" -name "*.app.dSYM" -type d 2>/dev/null | head -n 1 || true)
+          if [ -z "$DSYM_PATH" ]; then
+            echo "⚠️ .app.dSYM 경로를 찾을 수 없어 dSYM 업로드를 건너뜁니다."
+            exit 0
+          fi
+          echo "📤 dSYM 업로드 ($UPLOAD_BIN): $DSYM_PATH"
+          "$UPLOAD_BIN" -gsp "$GSP_PATH" -p ios "$DSYM_PATH"
+
     artifacts:
       - build/ios/ipa/*.ipa
+      - build/ios/xcarchive/*.xcarchive/dSYMs/*.dSYM
       - /tmp/xcodebuild_logs/*.log
 
     publishing:
@@ -144,7 +211,19 @@ workflows:
 
       - name: 의존성 설치
         script: |
+          set -euo pipefail
+          TOKEN="${NODE_AUTH_TOKEN:-${NPM_TOKEN:-}}"
+          if [ -z "$TOKEN" ]; then
+            echo "❌ [오류] NODE_AUTH_TOKEN (또는 NPM_TOKEN) 환경 변수가 설정되지 않았습니다."
+            echo "Codemagic 웹 콘솔 > Environment variables 에서 'ios_signing' 그룹으로 read:packages 권한의 GitHub 토큰을 등록해주세요."
+            exit 1
+          fi
+          cat << EOF > .npmrc
+          @inu-appcenter:registry=https://npm.pkg.github.com
+          //npm.pkg.github.com/:_authToken=${TOKEN}
+          EOF
           npm ci
+          rm -f .npmrc
 
       # 웹뷰 주소는 앱의 번들 ID로 정해진다(src/webview/rootUrl.ts). 여기서는 캐시만 비운다.
       - name: Metro 캐시 정리
@@ -192,6 +271,36 @@ workflows:
           export EXPO_IOS_BUILD_NUMBER="$(($BUILD_NUMBER + 15))"
           echo "🔢 빌드 번호 설정: $EXPO_IOS_BUILD_NUMBER"
           npx expo prebuild --clean --platform ios
+          ls -d ios/*.xcworkspace >/dev/null 2>&1 || { echo "❌ pod install 실패로 .xcworkspace가 생성되지 않았습니다."; exit 1; }
+
+      - name: Xcode 27.2 호환 보정 (Pods 최소 배포 타깃 / ExpoModulesJSI -quiet 제거)
+        script: |
+          set -euo pipefail
+          node -e '
+            const fs = require("fs");
+            const pbx = "ios/Pods/Pods.xcodeproj/project.pbxproj";
+            if (fs.existsSync(pbx)) {
+              let s = fs.readFileSync(pbx, "utf8");
+              let count = 0;
+              s = s.replace(/IPHONEOS_DEPLOYMENT_TARGET = (\d+(?:\.\d+)?);/g, (m, v) => {
+                if (parseFloat(v) < 15.0) { count++; return "IPHONEOS_DEPLOYMENT_TARGET = 15.0;"; }
+                return m;
+              });
+              fs.writeFileSync(pbx, s);
+              console.log(`Patched ${count} IPHONEOS_DEPLOYMENT_TARGET entries to 15.0`);
+            }
+            const jsi = "node_modules/expo-modules-jsi/apple/scripts/build-xcframework.sh";
+            if (fs.existsSync(jsi)) {
+              const orig = fs.readFileSync(jsi, "utf8");
+              const next = orig.replace(/^\s*-quiet\s*\\\r?\n/gm, "");
+              if (next !== orig) {
+                fs.writeFileSync(jsi, next);
+                console.log("Removed -quiet flag from expo-modules-jsi build-xcframework.sh");
+              } else {
+                console.log("No -quiet flag found in expo-modules-jsi build-xcframework.sh");
+              }
+            }
+          '
 
       - name: 코드 사이닝 설정 (Apple Developer Portal 연동)
         script: |
@@ -234,8 +343,33 @@ workflows:
             --scheme "$SCHEME" \
             --config Release
 
+      - name: Firebase Crashlytics dSYM 업로드
+        script: |
+          set -euo pipefail
+          UPLOAD_BIN="$CM_BUILD_DIR/ios/Pods/FirebaseCrashlytics/upload-symbols"
+          if [ ! -f "$UPLOAD_BIN" ]; then
+            UPLOAD_BIN=$(find "$HOME/Library/Developer/Xcode/DerivedData" -path "*/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/upload-symbols" -type f 2>/dev/null | head -n 1 || true)
+          fi
+          GSP_PATH="$CM_BUILD_DIR/GoogleService-Info.plist"
+          if [ -z "${UPLOAD_BIN:-}" ] || [ ! -f "$UPLOAD_BIN" ]; then
+            echo "⚠️ upload-symbols 바이너리를 찾을 수 없어 dSYM 업로드를 건너뜁니다."
+            exit 0
+          fi
+          if [ ! -f "$GSP_PATH" ]; then
+            echo "⚠️ GoogleService-Info.plist를 찾을 수 없어 dSYM 업로드를 건너뜁니다: $GSP_PATH"
+            exit 0
+          fi
+          DSYM_PATH=$(find "$CM_BUILD_DIR/build/ios/xcarchive" "$HOME/Library/Developer/Xcode/DerivedData" -name "*.app.dSYM" -type d 2>/dev/null | head -n 1 || true)
+          if [ -z "$DSYM_PATH" ]; then
+            echo "⚠️ .app.dSYM 경로를 찾을 수 없어 dSYM 업로드를 건너뜁니다."
+            exit 0
+          fi
+          echo "📤 dSYM 업로드 ($UPLOAD_BIN): $DSYM_PATH"
+          "$UPLOAD_BIN" -gsp "$GSP_PATH" -p ios "$DSYM_PATH"
+
     artifacts:
       - build/ios/ipa/*.ipa
+      - build/ios/xcarchive/*.xcarchive/dSYMs/*.dSYM
       - /tmp/xcodebuild_logs/*.log
 
     publishing:
@@ -266,7 +400,19 @@ workflows:
 
       - name: 의존성 설치
         script: |
+          set -euo pipefail
+          TOKEN="${NODE_AUTH_TOKEN:-${NPM_TOKEN:-}}"
+          if [ -z "$TOKEN" ]; then
+            echo "❌ [오류] NODE_AUTH_TOKEN (또는 NPM_TOKEN) 환경 변수가 설정되지 않았습니다."
+            echo "Codemagic 웹 콘솔 > Environment variables 에서 'ios_signing' 그룹으로 read:packages 권한의 GitHub 토큰을 등록해주세요."
+            exit 1
+          fi
+          cat << EOF > .npmrc
+          @inu-appcenter:registry=https://npm.pkg.github.com
+          //npm.pkg.github.com/:_authToken=${TOKEN}
+          EOF
           npm ci
+          rm -f .npmrc
 
       # 웹뷰 주소는 앱의 번들 ID로 정해진다(src/webview/rootUrl.ts). 여기서는 캐시만 비운다.
       - name: Metro 캐시 정리
@@ -313,6 +459,36 @@ workflows:
         script: |
           export APP_VARIANT="development"
           npx expo prebuild --clean --platform ios
+          ls -d ios/*.xcworkspace >/dev/null 2>&1 || { echo "❌ pod install 실패로 .xcworkspace가 생성되지 않았습니다."; exit 1; }
+
+      - name: Xcode 27.2 호환 보정 (Pods 최소 배포 타깃 / ExpoModulesJSI -quiet 제거)
+        script: |
+          set -euo pipefail
+          node -e '
+            const fs = require("fs");
+            const pbx = "ios/Pods/Pods.xcodeproj/project.pbxproj";
+            if (fs.existsSync(pbx)) {
+              let s = fs.readFileSync(pbx, "utf8");
+              let count = 0;
+              s = s.replace(/IPHONEOS_DEPLOYMENT_TARGET = (\d+(?:\.\d+)?);/g, (m, v) => {
+                if (parseFloat(v) < 15.0) { count++; return "IPHONEOS_DEPLOYMENT_TARGET = 15.0;"; }
+                return m;
+              });
+              fs.writeFileSync(pbx, s);
+              console.log(`Patched ${count} IPHONEOS_DEPLOYMENT_TARGET entries to 15.0`);
+            }
+            const jsi = "node_modules/expo-modules-jsi/apple/scripts/build-xcframework.sh";
+            if (fs.existsSync(jsi)) {
+              const orig = fs.readFileSync(jsi, "utf8");
+              const next = orig.replace(/^\s*-quiet\s*\\\r?\n/gm, "");
+              if (next !== orig) {
+                fs.writeFileSync(jsi, next);
+                console.log("Removed -quiet flag from expo-modules-jsi build-xcframework.sh");
+              } else {
+                console.log("No -quiet flag found in expo-modules-jsi build-xcframework.sh");
+              }
+            }
+          '
 
       - name: 코드 사이닝 설정 (Apple Developer Portal 연동)
         script: |
@@ -350,6 +526,31 @@ workflows:
             --scheme "$SCHEME" \
             --config Release
 
+      - name: Firebase Crashlytics dSYM 업로드
+        script: |
+          set -euo pipefail
+          UPLOAD_BIN="$CM_BUILD_DIR/ios/Pods/FirebaseCrashlytics/upload-symbols"
+          if [ ! -f "$UPLOAD_BIN" ]; then
+            UPLOAD_BIN=$(find "$HOME/Library/Developer/Xcode/DerivedData" -path "*/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/upload-symbols" -type f 2>/dev/null | head -n 1 || true)
+          fi
+          GSP_PATH="$CM_BUILD_DIR/GoogleService-Info.plist"
+          if [ -z "${UPLOAD_BIN:-}" ] || [ ! -f "$UPLOAD_BIN" ]; then
+            echo "⚠️ upload-symbols 바이너리를 찾을 수 없어 dSYM 업로드를 건너뜁니다."
+            exit 0
+          fi
+          if [ ! -f "$GSP_PATH" ]; then
+            echo "⚠️ GoogleService-Info.plist를 찾을 수 없어 dSYM 업로드를 건너뜁니다: $GSP_PATH"
+            exit 0
+          fi
+          DSYM_PATH=$(find "$CM_BUILD_DIR/build/ios/xcarchive" "$HOME/Library/Developer/Xcode/DerivedData" -name "*.app.dSYM" -type d 2>/dev/null | head -n 1 || true)
+          if [ -z "$DSYM_PATH" ]; then
+            echo "⚠️ .app.dSYM 경로를 찾을 수 없어 dSYM 업로드를 건너뜁니다."
+            exit 0
+          fi
+          echo "📤 dSYM 업로드 ($UPLOAD_BIN): $DSYM_PATH"
+          "$UPLOAD_BIN" -gsp "$GSP_PATH" -p ios "$DSYM_PATH"
+
     artifacts:
       - build/ios/ipa/*.ipa
+      - build/ios/xcarchive/*.xcarchive/dSYMs/*.dSYM
       - /tmp/xcodebuild_logs/*.log

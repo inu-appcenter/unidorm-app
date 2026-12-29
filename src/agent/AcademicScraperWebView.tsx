@@ -218,7 +218,8 @@ export const AcademicScraperManager = {
 };
 
 export const AcademicScraperWebView: React.FC = () => {
-  const webViewRef = useRef<WebView>(null);
+  // react-native-webview@14.0.1 기본 제네릭(P = undefined)의 교차 타입 버그를 우회한다.
+  const webViewRef = useRef<WebView<object>>(null);
   // `IDLE_SOURCE` = idle; see comment above.
   const [targetSource, setTargetSource] = useState<{ uri: string } | typeof IDLE_SOURCE>(IDLE_SOURCE);
   // 조회를 시작할 때마다 올려서 WebView를 새로 마운트한다.
@@ -597,7 +598,7 @@ export const AcademicScraperWebView: React.FC = () => {
 
   return (
     <View style={styles.hiddenContainer} pointerEvents="none">
-      <WebView
+      <WebView<object>
         key={webViewKey}
         ref={webViewRef}
         injectedJavaScriptBeforeContentLoaded={COMBINED_BEFORE_LOAD_SCRIPT}

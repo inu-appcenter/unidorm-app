@@ -1,5 +1,9 @@
 import { describe, it, expect } from '@jest/globals';
-import { resolveBackAction } from '../backPolicy';
+import {
+  resolveBackAction,
+  resolveBackMode,
+  shouldInterceptBack,
+} from '../backPolicy';
 
 describe('resolveBackAction', () => {
   describe('the page handled it', () => {
@@ -32,7 +36,7 @@ describe('resolveBackAction', () => {
       ).toBe('webViewGoBack');
     });
 
-    it('prompts to exit at the bottom of the root stack when on home tab', () => {
+    it('exits at the bottom of the root stack when on home tab', () => {
       expect(
         resolveBackAction({
           handled: false,
@@ -40,7 +44,7 @@ describe('resolveBackAction', () => {
           webViewCanGoBack: false,
           currentPath: '/home',
         }),
-      ).toBe('exitPrompt');
+      ).toBe('exit');
       expect(
         resolveBackAction({
           handled: false,
@@ -48,7 +52,7 @@ describe('resolveBackAction', () => {
           webViewCanGoBack: false,
           currentPath: '/',
         }),
-      ).toBe('exitPrompt');
+      ).toBe('exit');
     });
 
     it('navigates to /home when on another main tab', () => {
@@ -91,7 +95,26 @@ describe('resolveBackAction', () => {
           webViewCanGoBack: false,
           currentPath: '/onboarding',
         }),
-      ).toBe('exitPrompt');
+      ).toBe('exit');
+    });
+
+    it('steps back in onboarding history before exiting when on /onboarding', () => {
+      expect(
+        resolveBackAction({
+          handled: false,
+          isRoot: true,
+          webViewCanGoBack: true,
+          currentPath: '/onboarding',
+        }),
+      ).toBe('webViewGoBack');
+      expect(
+        resolveBackAction({
+          handled: false,
+          isRoot: true,
+          webViewCanGoBack: false,
+          currentPath: '/onboarding',
+        }),
+      ).toBe('exit');
     });
 
     it('steps back in WebView history if on non-main-tab in root', () => {
@@ -132,8 +155,176 @@ describe('resolveBackAction', () => {
           webViewCanGoBack: false,
           currentPath: '/home',
         }),
-      ).toBe('exitPrompt');
+      ).toBe('exit');
     });
+  });
+});
+
+describe('shouldInterceptBack', () => {
+  it('allows OS predictive back on root home exit routes even when SPA history exists', () => {
+    expect(
+      shouldInterceptBack({
+        isRoot: true,
+        webViewCanGoBack: true,
+        currentPath: '/',
+        webCanConsumeBack: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldInterceptBack({
+        isRoot: true,
+        webViewCanGoBack: true,
+        currentPath: '/home',
+        webCanConsumeBack: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldInterceptBack({
+        isRoot: true,
+        webViewCanGoBack: true,
+        currentPath: '/m/home',
+        webCanConsumeBack: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldInterceptBack({
+        isRoot: true,
+        webViewCanGoBack: false,
+        currentPath: '/onboarding',
+        webCanConsumeBack: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldInterceptBack({
+        isRoot: true,
+        webViewCanGoBack: true,
+        currentPath: '/onboarding',
+        webCanConsumeBack: false,
+      }),
+    ).toBe(true);
+  });
+
+  it('intercepts on root exit routes when web has an open back layer', () => {
+    expect(
+      shouldInterceptBack({
+        isRoot: true,
+        webViewCanGoBack: false,
+        currentPath: '/home',
+        webCanConsumeBack: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldInterceptBack({
+        isRoot: true,
+        webViewCanGoBack: false,
+        currentPath: '/onboarding',
+        webCanConsumeBack: true,
+      }),
+    ).toBe(true);
+  });
+
+  it('intercepts on non-exit main tabs so back navigates to /home', () => {
+    for (const path of ['/roommate', '/chat', '/mypage', '/complain']) {
+      expect(
+        shouldInterceptBack({
+          isRoot: true,
+          webViewCanGoBack: false,
+          currentPath: path,
+          webCanConsumeBack: false,
+        }),
+      ).toBe(true);
+    }
+  });
+
+  it('intercepts on non-main-tab paths in root', () => {
+    expect(
+      shouldInterceptBack({
+        isRoot: true,
+        webViewCanGoBack: false,
+        currentPath: '/article/123',
+        webCanConsumeBack: false,
+      }),
+    ).toBe(true);
+  });
+
+  it('controls sub-page predictive back from history and web layers', () => {
+    expect(
+      shouldInterceptBack({
+        isRoot: false,
+        webViewCanGoBack: false,
+        webCanConsumeBack: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldInterceptBack({
+        isRoot: false,
+        webViewCanGoBack: true,
+        webCanConsumeBack: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldInterceptBack({
+        isRoot: false,
+        webViewCanGoBack: false,
+        webCanConsumeBack: true,
+      }),
+    ).toBe(true);
+  });
+});
+
+describe('resolveBackMode', () => {
+  it('returns predictivePop for sub-screens with no inner history or web layer', () => {
+    expect(
+      resolveBackMode({
+        isRoot: false,
+        webViewCanGoBack: false,
+        webCanConsumeBack: false,
+      }),
+    ).toBe('predictivePop');
+  });
+
+  it('returns intercept for sub-screens with inner history or open web layer', () => {
+    expect(
+      resolveBackMode({
+        isRoot: false,
+        webViewCanGoBack: true,
+        webCanConsumeBack: false,
+      }),
+    ).toBe('intercept');
+    expect(
+      resolveBackMode({
+        isRoot: false,
+        webViewCanGoBack: false,
+        webCanConsumeBack: true,
+      }),
+    ).toBe('intercept');
+  });
+
+  it('returns system on root home/onboarding exit states and intercept on onboarding history', () => {
+    expect(
+      resolveBackMode({
+        isRoot: true,
+        webViewCanGoBack: true,
+        currentPath: '/home',
+        webCanConsumeBack: false,
+      }),
+    ).toBe('system');
+    expect(
+      resolveBackMode({
+        isRoot: true,
+        webViewCanGoBack: false,
+        currentPath: '/onboarding',
+        webCanConsumeBack: false,
+      }),
+    ).toBe('system');
+    expect(
+      resolveBackMode({
+        isRoot: true,
+        webViewCanGoBack: true,
+        currentPath: '/onboarding',
+        webCanConsumeBack: false,
+      }),
+    ).toBe('intercept');
   });
 });
 

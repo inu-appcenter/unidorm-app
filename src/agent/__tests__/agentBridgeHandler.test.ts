@@ -1,6 +1,11 @@
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import * as ScreenCapture from 'expo-screen-capture';
 import { handleAgentBridgeMessage, AgentBridgeResponse } from '../agentBridgeHandler';
+import {
+  __resetPortalRequestGuardForTests,
+  getCooldownRemainingMs,
+  recordScrapeFailure,
+} from '../portalRequestGuard';
 import { PortalSecureStore } from '../secureStore';
 
 jest.mock('expo-screen-capture', () => ({
@@ -27,6 +32,7 @@ jest.mock('../agentActionExecutor', () => ({
 describe('agentBridgeHandler', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    __resetPortalRequestGuardForTests();
   });
 
   it('setScreenCapturePrevented: enabled=true 일 때 preventScreenCaptureAsync()를 실제로 호출한다', async () => {
@@ -112,6 +118,30 @@ describe('agentBridgeHandler', () => {
       studentId: '202612345',
       password: 'testPassword',
     });
+    expect(capturedResponse).toEqual({
+      type: 'savePortalAccountResult',
+      success: true,
+      data: { linked: true },
+    });
+  });
+
+  it('savePortalAccount: 이전 실패로 걸린 쿨다운을 초기화한다', async () => {
+    (PortalSecureStore.saveCredentials as any).mockResolvedValueOnce(undefined);
+    recordScrapeFailure('error');
+    expect(getCooldownRemainingMs()).toBeGreaterThan(0);
+
+    let capturedResponse: AgentBridgeResponse | null = null;
+    const raw = JSON.stringify({
+      type: 'savePortalAccount',
+      payload: { studentId: '202612345', password: 'newPassword' },
+    });
+
+    const handled = await handleAgentBridgeMessage(raw, (res) => {
+      capturedResponse = res;
+    });
+
+    expect(handled).toBe(true);
+    expect(getCooldownRemainingMs()).toBe(0);
     expect(capturedResponse).toEqual({
       type: 'savePortalAccountResult',
       success: true,

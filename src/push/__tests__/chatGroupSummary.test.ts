@@ -16,7 +16,7 @@ jest.mock('react-native', () => ({
 }));
 
 const mockDisplayed: { id: string; notification: { data?: Record<string, unknown> } }[] = [];
-const mockCancel = jest.fn(async () => {});
+const mockCancel = jest.fn(async (_ids?: string[]) => {});
 const mockDisplay = jest.fn(async (_n: unknown) => {});
 const mockOnBackgroundEvent = jest.fn();
 
@@ -38,12 +38,13 @@ jest.mock('@notifee/react-native', () => ({
   EventType: { PRESS: 1, DISMISSED: 0 },
 }));
 
-jest.mock('@react-native-firebase/messaging', () => {
-  const api = { setBackgroundMessageHandler: jest.fn(), onTokenRefresh: jest.fn() };
-  const messaging = () => api;
-  messaging.AuthorizationStatus = { AUTHORIZED: 1, PROVISIONAL: 2 };
-  return { __esModule: true, default: messaging };
-});
+jest.mock('@react-native-firebase/messaging', () => ({
+  __esModule: true,
+  AuthorizationStatus: { AUTHORIZED: 1, PROVISIONAL: 2 },
+  getMessaging: jest.fn(() => ({})),
+  setBackgroundMessageHandler: jest.fn(),
+  onTokenRefresh: jest.fn(),
+}));
 
 jest.mock('../fcmTokenSync', () => ({ registerFcmTokenRotationListener: jest.fn() }));
 jest.mock('../../native/permissions', () => ({ ensureAndroidPostNotifications: jest.fn() }));
@@ -89,9 +90,9 @@ async function receive(messageId: string): Promise<void> {
   const { registerBackgroundHandlers } = require('../messaging') as typeof import('../messaging');
   registerBackgroundHandlers();
   const messagingMock = jest.requireMock('@react-native-firebase/messaging') as {
-    default: () => { setBackgroundMessageHandler: { mock: { calls: [(m: unknown) => Promise<void>][] } } };
+    setBackgroundMessageHandler: { mock: { calls: [unknown, (m: unknown) => Promise<void>][] } };
   };
-  const handler = messagingMock.default().setBackgroundMessageHandler.mock.calls[0][0];
+  const handler = messagingMock.setBackgroundMessageHandler.mock.calls[0][1];
   await handler({ messageId, data });
 }
 
@@ -122,9 +123,9 @@ async function receiveRaw(message: unknown): Promise<void> {
   const { registerBackgroundHandlers } = require('../messaging') as typeof import('../messaging');
   registerBackgroundHandlers();
   const messagingMock = jest.requireMock('@react-native-firebase/messaging') as {
-    default: () => { setBackgroundMessageHandler: { mock: { calls: [(m: unknown) => Promise<void>][] } } };
+    setBackgroundMessageHandler: { mock: { calls: [unknown, (m: unknown) => Promise<void>][] } };
   };
-  await messagingMock.default().setBackgroundMessageHandler.mock.calls[0][0](message);
+  await messagingMock.setBackgroundMessageHandler.mock.calls[0][1](message);
 }
 
 // What RNFirebase forwards when the user swipes away a notification the FCM

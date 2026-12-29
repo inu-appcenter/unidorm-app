@@ -3,13 +3,14 @@ import { ShareIntentProvider } from "expo-share-intent";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
-import { useColorScheme } from "react-native";
+import { Platform, useColorScheme } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 
 import UpdateToast from "../components/UpdateToast";
 import WebViewControllerPanel from "../components/WebViewControllerPanel";
 import { AcademicScraperWebView } from "../agent/AcademicScraperWebView";
+import { initCrashlytics } from "../native/crashlytics";
 import { startOtaUpdates } from "../native/otaUpdate";
 import { requestNotificationPermission } from "../push/messaging";
 import { backgroundColorFor } from "../theme";
@@ -23,6 +24,8 @@ export default function RootLayout() {
   const contentBackgroundColor = backgroundColorFor(scheme);
 
   useEffect(() => {
+    // 크래시 수집 초기화 (UIScene 연결 이후 안전하게 실행)
+    void initCrashlytics();
     // 알림 권한 요청 (FCM 채널 생성 및 알림 권한 획득)
     void requestNotificationPermission();
     // OTA 업데이트: 묻지 않고 받아서 적용한다(적용 시점은 otaUpdate가 고른다).
@@ -52,7 +55,8 @@ export default function RootLayout() {
               <Stack.Screen
                 name="webview"
                 options={{
-                  animation: "ios_from_right",
+                  presentation: Platform.OS === "android" ? "transparentModal" : "card",
+                  animation: Platform.OS === "android" ? "none" : "ios_from_right",
                   gestureEnabled: true,
                   freezeOnBlur: false,
                 }}

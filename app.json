@@ -2,13 +2,13 @@
   "expo": {
     "name": "유니돔",
     "slug": "unidorm",
-    "version": "4.0.1",
-    "orientation": "portrait",
+    "version": "4.1.0",
+    "orientation": "default",
     "scheme": "unidormapp",
     "userInterfaceStyle": "light",
     "ios": {
       "bundleIdentifier": "com.inuappcenter.unidorm",
-      "buildNumber": "15",
+      "buildNumber": "16",
       "supportsTablet": true,
       "googleServicesFile": "./GoogleService-Info.plist",
       "icon": "./assets/expo.icon",
@@ -28,7 +28,7 @@
     },
     "android": {
       "package": "com.hjunieee.inudormitory",
-      "versionCode": 27,
+      "versionCode": 28,
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -81,6 +81,7 @@
         }
       ],
       "@react-native-firebase/app",
+      "@react-native-firebase/crashlytics",
       "@react-native-firebase/messaging",
       "./plugins/withDefaultNotificationChannel",
       "./plugins/withAndroidReleaseSigning",
@@ -103,9 +104,12 @@
         "expo-build-properties",
         {
           "ios": {
-            "useFrameworks": "static"
+            "useFrameworks": "dynamic"
           },
           "android": {
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "extraProguardRules": "-keepclassmembers class com.facebook.react.ReactActivity { androidx.activity.OnBackPressedCallback mBackPressedCallback; }\n-keep class com.swmansion.rnscreens.ScreenStack { *; }\n-keep class expo.modules.unidormsystemgestures.** { *; }\n-keepattributes SourceFile,LineNumberTable\n-keep public class * extends java.lang.Exception\n-keep class com.google.firebase.** { *; }\n-dontwarn com.google.firebase.**",
             "extraMavenRepos": [
               "../../node_modules/@notifee/react-native/android/libs"
             ]

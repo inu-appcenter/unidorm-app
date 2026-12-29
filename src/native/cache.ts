@@ -11,12 +11,12 @@ import type { RefObject } from 'react';
 import type WebView from 'react-native-webview';
 
 /** Clear the WebView's memory + disk cache (login preserved). */
-export function clearWebViewCache(ref: RefObject<WebView | null>): void {
+export function clearWebViewCache(ref: RefObject<WebView<object> | null>): void {
   ref.current?.clearCache?.(true);
 }
 
 /** On-demand "화면 업데이트": clear cache then reload, keeping login. */
-export function clearCacheAndReload(ref: RefObject<WebView | null>): void {
+export function clearCacheAndReload(ref: RefObject<WebView<object> | null>): void {
   ref.current?.clearCache?.(true);
   ref.current?.reload?.();
 }

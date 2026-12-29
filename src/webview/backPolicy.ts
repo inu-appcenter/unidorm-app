@@ -23,8 +23,8 @@ export type BackAction =
   | 'popScreen'
   /** Navigate back to the home tab before exiting. */
   | 'goToHome'
-  /** Root, bottom of the stack: "press again to exit". */
-  | 'exitPrompt';
+  /** Root, bottom of the stack: hand exit back to OS / exitApp fallback. */
+  | 'exit';
 
 export type BackContext = {
   /**
@@ -40,6 +40,60 @@ export type BackContext = {
   /** Current pathname of the root or sub-page WebView. */
   currentPath?: string;
 };
+
+/** Back handling mode synchronized to the native Android dispatcher. */
+export type BackMode = 'system' | 'intercept' | 'predictivePop';
+
+export type BackInterceptContext = {
+  /** Root portal (main-tab SPA) vs a pushed sub-page. */
+  isRoot: boolean;
+  /** The WebView's own `canGoBack` from `onNavigationStateChange`. */
+  webViewCanGoBack: boolean;
+  /** Current pathname of the root or sub-page WebView. */
+  currentPath?: string;
+  /** Whether the web reports an open in-page depth (modal, sheet, onboarding step). */
+  webCanConsumeBack?: boolean;
+};
+
+/** True when a root route is a home-tab exit route (SPA tab history is ignored). */
+export function isHomeExitRoutePath(pathname: string): boolean {
+  const norm = normalizePath(pathname);
+  return norm === '/' || norm === '/home';
+}
+
+/** True when the route is the onboarding flow. */
+export function isOnboardingPath(pathname: string): boolean {
+  return normalizePath(pathname) === '/onboarding';
+}
+
+/**
+ * Decides synchronously whether Android's BackHandler should be registered.
+ * Returning `false` means the page has no depth to consume.
+ */
+export function shouldInterceptBack({
+  isRoot,
+  webViewCanGoBack,
+  currentPath = '/',
+  webCanConsumeBack = false,
+}: BackInterceptContext): boolean {
+  if (webCanConsumeBack) return true;
+  if (!isRoot) return webViewCanGoBack;
+  if (isHomeExitRoutePath(currentPath)) return false;
+  if (isOnboardingPath(currentPath)) return webViewCanGoBack;
+  return true;
+}
+
+/**
+ * Resolves the native back mode:
+ * - `intercept`: JS BackHandler handles the press (tabs, history, web modals, onboarding step > 0)
+ * - `predictivePop`: native OnBackPressedCallback previews and pops the top sub-screen
+ * - `system`: OS handles predictive back-to-home
+ */
+export function resolveBackMode(ctx: BackInterceptContext): BackMode {
+  if (shouldInterceptBack(ctx)) return 'intercept';
+  if (!ctx.isRoot) return 'predictivePop';
+  return 'system';
+}
 
 export function resolveBackAction({
   handled,
@@ -57,12 +111,13 @@ export function resolveBackAction({
   // Root WebView:
   const norm = normalizePath(currentPath);
   const isMainTab = isMainTabPath(norm);
-  const isExitRoute =
-    norm === '/' || norm === '/home' || norm === '/onboarding';
 
   if (isMainTab) {
-    if (isExitRoute) {
-      return 'exitPrompt';
+    if (isOnboardingPath(norm)) {
+      return webViewCanGoBack ? 'webViewGoBack' : 'exit';
+    }
+    if (isHomeExitRoutePath(norm)) {
+      return 'exit';
     }
     return 'goToHome';
   }

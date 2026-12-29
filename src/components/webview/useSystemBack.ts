@@ -1,8 +1,13 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useRef, type RefObject } from "react";
-import { BackHandler, Platform, ToastAndroid } from "react-native";
+import { BackHandler, Platform } from "react-native";
 
-import { resolveBackAction } from "../../webview/backPolicy";
+import {
+  addPredictiveBackPopListener,
+  animatePop,
+  setBackMode,
+} from "../../../modules/unidorm-system-gestures";
+import { resolveBackAction, resolveBackMode } from "../../webview/backPolicy";
 import type { NativeBridge, WebViewRef } from "./types";
 
 /**
@@ -21,6 +26,7 @@ type Options = {
   canGoBack: boolean;
   canGoBackRef: RefObject<boolean>;
   currentPath: string;
+  webCanConsumeBack: boolean;
   setCurrentPath: (path: string) => void;
   navigateSpa: (path: string) => void;
 };
@@ -42,11 +48,11 @@ export function useSystemBack({
   canGoBack,
   canGoBackRef,
   currentPath,
+  webCanConsumeBack,
   setCurrentPath,
   navigateSpa,
 }: Options) {
   const router = useRouter();
-  const lastBackPressRef = useRef(0);
 
   // Returns `true` (handled) / `false` (nothing left to undo) / `null` when the
   // page never answered — mid-load or a blocked JS thread.
@@ -93,24 +99,19 @@ export function useSystemBack({
           webViewRef.current?.goBack();
           return;
         case "popScreen":
-          if (router.canGoBack()) router.back();
+          if (router.canGoBack()) {
+            await animatePop();
+            if (router.canGoBack()) router.back();
+          }
           return;
         case "goToHome": {
           setCurrentPath("/home");
           navigateSpa("/home");
           return;
         }
-        case "exitPrompt": {
-          const now = Date.now();
-          if (now - lastBackPressRef.current < 2000) {
-            BackHandler.exitApp();
-            return;
-          }
-          lastBackPressRef.current = now;
-          ToastAndroid.show(
-            "뒤로 가기를 한 번 더 누르면 종료됩니다.",
-            ToastAndroid.SHORT,
-          );
+        case "exit": {
+          BackHandler.exitApp();
+          return;
         }
       }
     } finally {
@@ -131,29 +132,29 @@ export function useSystemBack({
     useCallback(() => {
       if (Platform.OS !== "android") return;
 
-      // 루트 웹뷰: 메인 탭 이동 및 /home 2초 내 재입력 종료 토스트 처리를 위해 항상 BackHandler 등록
-      if (isRoot) {
-        const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-          void handleSystemBack();
-          return true;
+      const mode = resolveBackMode({
+        isRoot,
+        webViewCanGoBack: canGoBack,
+        currentPath,
+        webCanConsumeBack,
+      });
+
+      setBackMode(mode);
+
+      if (mode === "system") return undefined;
+
+      if (mode === "predictivePop") {
+        const removePop = addPredictiveBackPopListener(() => {
+          if (router.canGoBack()) router.back();
         });
-        return () => sub.remove();
+        return () => removePop();
       }
 
-      // 서브 웹뷰:
-      // 웹뷰 내부에 back stack이 남아있는 경우(canGoBack === true):
-      // 시스템 예측 뒤로가기를 가로채(비활성화) 웹뷰 내부 back stack을 우선 소모
-      if (canGoBack) {
-        const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-          void handleSystemBack();
-          return true;
-        });
-        return () => sub.remove();
-      }
-
-      // 웹뷰 내부 back stack이 다 소모된 경우(canGoBack === false):
-      // BackHandler를 등록하지 않음 -> Android OS(One UI 8)의 시스템 예측 뒤로가기(Predictive Back)로 화면 pop 위임
-      return undefined;
-    }, [canGoBack, handleSystemBack, isRoot]),
+      const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+        void handleSystemBack();
+        return true;
+      });
+      return () => sub.remove();
+    }, [canGoBack, currentPath, handleSystemBack, isRoot, router, webCanConsumeBack]),
   );
 }

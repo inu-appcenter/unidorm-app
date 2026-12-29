@@ -40,11 +40,12 @@ export type GradeShareIntentInput = { text?: string | null };
  * Build the nav intent for a shared-text intent, or `null` if there is
  * nothing usable to act on (no text, or blank).
  */
-export function resolveGradeShareIntent(shareIntent: GradeShareIntentInput): NavIntent | null {
-  const text = shareIntent.text?.trim();
-  if (!text) return null;
-
-  const truncated = text.slice(0, MAX_SHARED_TEXT_LENGTH);
-  const path = `${GRADE_CALCULATOR_PATH}?${SHARED_GRADES_PARAM}=${encodeURIComponent(truncated)}`;
-  return { kind: 'push', path, url: portalUrlFor(path) };
+/**
+ * UNIDorm-web does not have a `/timetable/calculator` route (legacy INTIP route).
+ * Returning `null` prevents dead navigation and avoids placing raw grade text
+ * into WebView URL query strings and navigation history.
+ */
+export function resolveGradeShareIntent(_shareIntent: GradeShareIntentInput): NavIntent | null {
+  void _shareIntent;
+  return null;
 }

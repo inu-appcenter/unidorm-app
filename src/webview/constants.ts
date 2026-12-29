@@ -102,7 +102,7 @@ export const APP_UA_SUFFIX = `UNIDormApp/${Constants.expoConfig?.version ?? "3.0
  * Update this whenever a new capability lands (e.g. a future `share:files`
  * once phase-2 image/file sharing ships).
  */
-export const NATIVE_FEATURES = ["share", "tokenRefresh"] as const;
+export const NATIVE_FEATURES = ["share", "tokenRefresh", "predictiveBack"] as const;
 
 /**
  * Main-tab paths (spec §3.A). These stay inside the single root WebView via SPA
@@ -150,7 +150,14 @@ export function isMainTabPath(pathname: string): boolean {
  * what the web computes for `navigateTo` (`${location.origin}${path}`).
  */
 export function portalUrlFor(path: string): string {
-  return new URL(path, ROOT_URL).toString();
+  if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/\\")) {
+    return ROOT_URL;
+  }
+  const resolved = new URL(path, ROOT_URL);
+  if (resolved.origin !== new URL(ROOT_URL).origin) {
+    return ROOT_URL;
+  }
+  return resolved.toString();
 }
 
 /** Korean dialog copy, carried over verbatim from the native app. */

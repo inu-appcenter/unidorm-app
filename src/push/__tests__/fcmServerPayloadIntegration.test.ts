@@ -23,12 +23,13 @@ jest.mock('@notifee/react-native', () => ({
   EventType: { PRESS: 1, DISMISSED: 0 },
 }));
 
-jest.mock('@react-native-firebase/messaging', () => {
-  const api = { setBackgroundMessageHandler: jest.fn(), onTokenRefresh: jest.fn() };
-  const messaging = () => api;
-  messaging.AuthorizationStatus = { AUTHORIZED: 1, PROVISIONAL: 2 };
-  return { __esModule: true, default: messaging };
-});
+jest.mock('@react-native-firebase/messaging', () => ({
+  __esModule: true,
+  AuthorizationStatus: { AUTHORIZED: 1, PROVISIONAL: 2 },
+  getMessaging: jest.fn(() => ({})),
+  setBackgroundMessageHandler: jest.fn(),
+  onTokenRefresh: jest.fn(),
+}));
 
 jest.mock('../fcmTokenSync', () => ({ registerFcmTokenRotationListener: jest.fn() }));
 jest.mock('../../native/permissions', () => ({ ensureAndroidPostNotifications: jest.fn() }));
