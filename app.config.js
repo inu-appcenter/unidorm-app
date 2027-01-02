@@ -3,6 +3,13 @@ const { expo } = require("./app.json");
 
 const isDevVariant = process.env.APP_VARIANT === "development";
 
+function parsePositiveInt(raw, fallback) {
+  if (raw === undefined || raw === null) return fallback;
+  const trimmed = String(raw).trim();
+  if (!/^[1-9]\d*$/.test(trimmed)) return fallback;
+  return Number(trimmed);
+}
+
 module.exports = () => ({
   expo: {
     ...expo,
@@ -24,6 +31,10 @@ module.exports = () => ({
     },
     android: {
       ...expo.android,
+      versionCode: parsePositiveInt(
+        process.env.EXPO_ANDROID_VERSION_CODE,
+        expo.android.versionCode,
+      ),
       googleServicesFile:
         process.env.GOOGLE_SERVICES_JSON ?? expo.android.googleServicesFile,
       ...(isDevVariant && {
