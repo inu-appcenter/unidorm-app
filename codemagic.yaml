@@ -606,6 +606,9 @@ workflows:
           set -euo pipefail
           rm -rf "$(node -p 'require("os").tmpdir()')"/metro-*
           unset EXPO_PUBLIC_ROOT_URL || true
+          BASE_VERSION_CODE=$(node -p 'require("./app.json").expo.android.versionCode')
+          export EXPO_ANDROID_VERSION_CODE="$((BASE_VERSION_CODE + ${BUILD_NUMBER:-0}))"
+          echo "🔢 Android Dev versionCode 설정: $EXPO_ANDROID_VERSION_CODE"
           APP_VARIANT=development npx expo prebuild --clean --platform android
 
       - name: Android Dev APK 빌드 (arm64-v8a)
@@ -647,6 +650,7 @@ workflows:
         - android_signing
       vars:
         APP_VARIANT: "production"
+        PACKAGE_NAME: "com.hjunieee.inudormitory"
     scripts:
       - name: 서브모듈 초기화
         script: |
@@ -686,6 +690,20 @@ workflows:
           set -euo pipefail
           rm -rf "$(node -p 'require("os").tmpdir()')"/metro-*
           unset EXPO_PUBLIC_ROOT_URL || true
+          BASE_VERSION_CODE=$(node -p 'require("./app.json").expo.android.versionCode')
+          if [ -n "${GOOGLE_PLAY_SERVICE_ACCOUNT_CREDENTIALS:-}" ]; then
+            LATEST_VERSION_CODE=$(google-play get-latest-build-number --package-name "$PACKAGE_NAME" 2>/dev/null || echo "0")
+            NEXT_VERSION_CODE="$((LATEST_VERSION_CODE + 1))"
+            if [ "$NEXT_VERSION_CODE" -lt "$BASE_VERSION_CODE" ]; then
+              export EXPO_ANDROID_VERSION_CODE="$BASE_VERSION_CODE"
+            else
+              export EXPO_ANDROID_VERSION_CODE="$NEXT_VERSION_CODE"
+            fi
+            echo "🔢 Android Prod versionCode 설정 (Play 최신 ${LATEST_VERSION_CODE} 기준): $EXPO_ANDROID_VERSION_CODE"
+          else
+            export EXPO_ANDROID_VERSION_CODE="$((BASE_VERSION_CODE + ${BUILD_NUMBER:-0}))"
+            echo "🔢 Android Prod versionCode 설정 (BASE ${BASE_VERSION_CODE} + BUILD_NUMBER ${BUILD_NUMBER:-0}): $EXPO_ANDROID_VERSION_CODE"
+          fi
           APP_VARIANT=production npx expo prebuild --clean --platform android
 
       - name: Android Prod AAB & APK 빌드
@@ -711,6 +729,20 @@ workflows:
           cp android/app/build/outputs/bundle/release/app-release.aab unidorm-prod.aab
           cp android/app/build/outputs/apk/release/app-release.apk unidorm-prod.apk
           rm -f unidorm.jks
+
+      - name: Google Play 내부 테스트(internal) 트랙 자동 제출
+        script: |
+          set -euo pipefail
+          if [ -z "${GOOGLE_PLAY_SERVICE_ACCOUNT_CREDENTIALS:-}" ]; then
+            echo "ℹ️ GOOGLE_PLAY_SERVICE_ACCOUNT_CREDENTIALS 환경 변수가 없어 Play 자동 제출을 건너뜁니다."
+            echo "   아티팩트 unidorm-prod.aab를 Play Console에 직접 업로드하거나,"
+            echo "   Codemagic > Environment variables > 'android_signing' 그룹에 GOOGLE_PLAY_SERVICE_ACCOUNT_CREDENTIALS(서비스 계정 JSON)를 등록해주세요."
+            exit 0
+          fi
+          google-play bundles publish \
+            --package-name "$PACKAGE_NAME" \
+            --bundle "unidorm-prod.aab" \
+            --track internal
 
     artifacts:
       - unidorm-prod.aab
