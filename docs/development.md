@@ -171,144 +171,110 @@ import하는 소스만 import 추적을 통해 타입체크됩니다.
 
 ## 6. 배포 파이프라인
 
-`.github/workflows/ci.yml`이 변경사항을 두 개의 레인으로 내보냅니다.
+`unidorm-app`은 **`development` / `production` 2단계 환경**(`preview` 미사용)으로 운영하며,
+배포 경로를 역할별로 분리합니다. EAS Build는 사용하지 않고, EAS는 OTA(`eas update`)에만 사용합니다.
 
-### 자동 — PR과 main 머지
-
-| 이벤트 | 도는 것 |
-| --- | --- |
-| PR 생성/갱신 | `verify` (lint · 타입체크 · 테스트) |
-| `main` 머지 | `verify` → `ota-publish` (EAS Update, `production` 채널) |
-
-JS와 에셋 변경은 스토어 심사 없이 사용자에게 도달합니다.
-
-### 내부 배포용 개발 빌드
-
-`.github/workflows/dev-build.yml`이 `dev` 브랜치에 push될 때마다 자동으로
-돕니다. **`eas build`는 쓰지 않습니다** — `ci.yml`의 android-release/
-ios-release와 같은 자체 self-hosted 파이프라인(prebuild → gradlew /
-xcodebuild)으로 서명된 APK/IPA를 만들어 Actions 아티팩트로 올립니다. EAS는
-OTA(`ota-publish`, `eas update`) 경로에만 씁니다.
-
-개발 변형은 `APP_VARIANT=development` 환경변수로 빌드하며(`app.config.js`
-참고), 운영 앱과 나란히 설치될 수 있도록 아래가 모두 다릅니다.
-
-| | 운영 | 개발 |
+| 영역 | 도구 | 설정 파일 |
 | --- | --- | --- |
-| iOS bundle ID | `com.inuappcenter.unidorm` | `com.inuappcenter.unidorm.dev` |
-| Android package | `com.hjunieee.inudormitory` | `com.hjunieee.inudormitory.dev` |
-| 앱 아이콘 | `assets/expo.icon` | `assets/icon-dev.icon` (Icon Composer) / `assets/images/Dev App Icon.png` |
-| associated domain (딥링크) | `unidorm.inuappcenter.kr` | `unidorm-test.pages.dev` |
-| URL scheme | `unidormapp` | `unidormappdev` |
-| 홈 화면 표시 이름 | 유니돔 | 유니돔 Dev |
-| Firebase 설정 | `GoogleService-Info.plist` / `google-services.json` | `GoogleService-Info-Dev.plist` / `google-services-dev.json` |
+| CI 검증 및 자동 OTA 배포 | GitHub Actions | `.github/workflows/ci.yml`, `ota-dev.yml`, `ota-prod.yml`, `ota-reusable.yml` |
+| iOS / Android 네이티브 빌드 | Codemagic (`mac_mini_m2`) | `codemagic.yaml` |
+| 로컬 수동 빌드 · OTA | npm scripts | `scripts/build-android.js`, `scripts/publish-ota.js` |
 
-개발 Firebase 설정 파일(`GoogleService-Info-Dev.plist`,
-`google-services-dev.json`)은 개발용 bundle ID/package로 등록된 별도 Firebase
-앱 설정이어야 합니다. 저장소 루트에 두되 시크릿이므로 커밋하지 않습니다
-(`.gitignore` 참고). CI는 base64 시크릿(아래 표)에서 디코드합니다.
+### GitHub Actions — CI 검증 및 자동 OTA
 
-iOS는 `com.inuappcenter.unidorm.dev` bundle ID가 Apple Developer 계정에 먼저
-등록돼 있어야 하고(`node scripts/ios-asc.js bundle create
-com.inuappcenter.unidorm.dev`), 그 bundle ID로 발급한 **Ad Hoc** 프로비저닝
-프로파일이 필요합니다(`node scripts/ios-asc.js profile reissue --bundle-id
-com.inuappcenter.unidorm.dev` — 단 `profileType`을 `IOS_APP_STORE`가 아니라
-Ad Hoc으로 발급하려면 App Store Connect에서 수동으로 만들거나 스크립트를
-확장해야 합니다). 발급한 프로파일을 base64로 인코딩해
-`IOS_DEV_PROVISIONING_PROFILE_BASE64` 시크릿에 저장하세요. distribution
-인증서는 운영 릴리스와 같은 것을 재사용합니다.
+| 워크플로우 | 트리거 | 동작 |
+| --- | --- | --- |
+| `ci.yml` | PR, `main`/`dev` 푸시 | `check:deps` → `lint` → `typecheck` → `test` |
+| `ota-dev.yml` | `dev` 푸시, 수동 실행 | `ota-reusable.yml`로 `development` 채널 OTA 발행 |
+| `ota-prod.yml` | `main` 푸시, 수동 실행 | `ota-reusable.yml`로 `production` 채널 OTA 발행 |
 
-Android는 운영 릴리스와 같은 키스토어(`ANDROID_RELEASE_KEYSTORE_BASE64` 등)를
-재사용합니다 — package명이 다르므로 Play Store와는 충돌하지 않습니다(어차피
-Play Store에 올리지 않습니다).
+`ota-reusable.yml`은 4단계 가드를 거칩니다.
 
-빌드 결과(APK/IPA)는 Actions 실행 페이지의 아티팩트에서 내려받아 팀 기기에
-직접 설치합니다(Play 내부 테스트 트랙이나 TestFlight를 거치지 않습니다).
-
-### 수동 — Actions 탭에서 실행
-
-**실행할 작업** 드롭다운에서 하나를 고릅니다.
-
-| 실행할 작업 | 도는 잡 |
-| --- | --- |
-| `OTA publish` (기본값) | `verify` → `ota-publish` |
-| `Android only release` | `android-release` (서명된 AAB + APK 아티팩트) |
-| `iOS only release` | `ios-release` (IPA → TestFlight) |
-| `Android + iOS release` | 두 릴리스 잡 모두 |
-| `Verify only` | `verify`만 |
-
-릴리스 빌드를 고르면 OTA는 함께 발행되지 않습니다. 네이티브가 바뀌었다는 건
-`expo.version`이 올라갔다는 뜻이고, 그 업데이트는 어차피 아무에게도 도달하지
-않기 때문입니다(아래 참고). 릴리스 잡 세 개는 `verify`를 건너뜁니다 — 그 커밋은
-이미 PR/푸시 때 검증을 통과했을 것이므로, 느린 검증 컨테이너를 릴리스마다 다시
-띄우지 않습니다. 릴리스 전에 확인이 필요하면 `Verify only`를 먼저 돌리세요.
+1. **발행 자격 판별 (`scripts/check-ota-eligibility.js`)**
+   - 커밋 메시지에 `[skip ota]` 또는 `[ota skip]`이 있으면 건너뜀
+   - `app.json`, `app.config.*`, `eas.json`, `plugins/`(테스트 제외), `modules/`, `android/`, `ios/`, Firebase 설정 파일 변경 시 차단 (네이티브 빌드 필요)
+   - `package.json`의 `dependencies` 변경 시 차단 (`devDependencies`/`scripts` 변경은 통과)
+   - `docs/`, `*.md`, `.github/`, `codemagic.yaml`, `scripts/`, 테스트 파일 등 비런타임 변경만 있으면 건너뜀
+   - 수동 실행(`workflow_dispatch`) 시 `dry_run`(번들 검증만), `force_ota`(가드 무시 강제 발행) 지원
+2. **`EXPO_TOKEN` 확인** (`dry_run`이 아닐 때)
+3. **코드 검증**: `check:deps` → `lint` → `typecheck` → `test`
+4. **번들 생성·검증 및 게시 (`scripts/publish-ota.js`)**
+   - `APP_VARIANT`를 채널에 맞추고 `npx expo export --clear --platform all`로 캐시 없이 번들 생성
+   - Android/iOS `.hbc` 번들에 런타임 웹뷰 주소 분기 마커(`ExpoApplication`, `https://unidorm.inuappcenter.kr`, `https://unidorm-test.pages.dev`)가 모두 들어 있는지 확인
+   - 검증을 통과한 번들을 `eas-cli update --skip-bundler`로 게시
 
 ### 버전을 올리면 왜 네이티브 빌드가 필요한가
 
 `app.json`의 `runtimeVersion.policy: "appVersion"` 때문에, OTA는 **자신이 발행된
 시점의 `expo.version`과 같은 버전으로 설치된 바이너리에만** 도달합니다.
-`3.0.9` → `3.0.10`으로 올리는 순간, 다음 OTA는 `3.0.10` 네이티브 릴리스가
-배포되기 전까지 **아무에게도 도달하지 않습니다.**
+`version`을 올린 뒤에는 새 네이티브 빌드가 배포되기 전까지 해당 OTA가 기존 사용자에게
+전달되지 않습니다.
 
-이건 버그가 아니라 의도된 안전장치입니다 — 네이티브 코드가 없는 구버전
-바이너리 위에 그 코드를 호출하는 JS 번들이 내려앉는 것을 막습니다.
+### Codemagic — iOS / Android 네이티브 수동 빌드
 
-`ota-publish` 잡은 이걸 자동으로 지킵니다. 푸시에 `app.json`, `plugins/`,
-`package.json`, `modules/`(로컬 Expo 모듈) 변경이 포함돼 있으면 발행을
-**건너뛰고**, 그 사실을 잡 요약과 Mattermost 알림에 남깁니다. 변경이 JS
-쪽뿐이라고 확신할 때만(예: `modules/` 아래 `.ts` 파일만 수정) `force_ota`
-옵션으로 다시 실행하세요.
+`codemagic.yaml`에 5개 수동 워크플로우(`mac_mini_m2`)가 정의되어 있습니다.
+모두 `expo prebuild --clean` 이후 Xcode / Gradle로 직접 빌드합니다.
 
-### 채널 매핑
+| 워크플로우 | 대상 (`APP_VARIANT`) | 빌드 번호 / 버전 코드 | 산출물 및 제출 방식 |
+| --- | --- | --- | --- |
+| `ios-dev-testflight` | `development` | `EXPO_IOS_BUILD_NUMBER = BUILD_NUMBER + 15` | IPA + dSYM 업로드 → **TestFlight 자동 제출** |
+| `ios-prod-appstore` | `production` | `EXPO_IOS_BUILD_NUMBER = BUILD_NUMBER + 15` | IPA + dSYM 업로드 → **TestFlight 자동 제출** (스토어 심사는 수동) |
+| `ios-dev-adhoc` | `development` | `app.json` 기본값 | Ad-Hoc 서명 IPA 아티팩트 |
+| `android-dev-apk` | `development` | `EXPO_ANDROID_VERSION_CODE = app.json + BUILD_NUMBER` | `arm64-v8a` APK(`unidorm-dev-arm64.apk`) 아티팩트 |
+| `android-prod-aab` | `production` | Play 최신값 `+ 1` (시크릿 미등록 시 `app.json + BUILD_NUMBER`) | `armeabi-v7a,arm64-v8a` AAB/APK 아티팩트 + **Play `internal` 트랙 자동 제출**(시크릿 등록 시) |
 
-`production` 채널은 이미 존재하고 `production` 브랜치를 가리킵니다. 잡은 채널이
-없을 때만 다시 만듭니다. 이게 중요한 이유는, `eas update`가 만드는 것은
-*브랜치*이지 *채널*이 아닌데 앱은 채널 이름으로 업데이트를 요청하기 때문입니다
-(`updates.requestHeaders["expo-channel-name"]`). 매칭되는 채널 없이 발행된
-업데이트는 **성공하지만 아무에게도 도달하지 않습니다.**
+- `android-prod-aab`에서 `GOOGLE_PLAY_SERVICE_ACCOUNT_CREDENTIALS`가 등록되지 않은 경우에는
+  빌드를 실패시키지 않고 자동 제출 단계만 건너뜁니다. 이때는 아티팩트 `unidorm-prod.aab`를
+  Play Console에 수동으로 업로드하면 됩니다.
+- 프로덕션 승격은 iOS(TestFlight)와 Android(Play `internal`) 모두 실기기 확인 후 각 스토어 콘솔에서 수동으로 진행합니다.
+
+### 운영 / 개발 변형 분리
+
+개발 변형은 `APP_VARIANT=development`로 빌드하며(`app.config.js`), 운영 앱과 한 기기에 나란히 설치할 수 있도록 아래 값이 모두 다릅니다.
+
+| | 운영 (`production`) | 개발 (`development`) |
+| --- | --- | --- |
+| iOS bundle ID | `com.inuappcenter.unidorm` | `com.inuappcenter.unidorm.dev` |
+| Android package | `com.hjunieee.inudormitory` | `com.hjunieee.inudormitory.dev` |
+| 앱 아이콘 | `assets/expo.icon` / `android-icon-foreground.png` | `assets/icon-dev.icon` / `android-icon-foreground-dev.png` |
+| associated domain (딥링크) | `unidorm.inuappcenter.kr` | `unidorm-test.pages.dev` |
+| URL scheme | `unidormapp` | `unidormappdev` |
+| 홈 화면 표시 이름 | 유니돔 | 유니돔 Dev |
+| Firebase 설정 | `GoogleService-Info.plist` / `google-services.json` | `GoogleService-Info-Dev.plist` / `google-services-dev.json` |
+| OTA 채널 | `production` | `development` |
+
+`EXPO_ANDROID_VERSION_CODE`(양의 정수)와 `EXPO_IOS_BUILD_NUMBER` 환경변수를 넘기면 `app.config.js`에서 `app.json`의 기본값을 덮어씁니다. 잘못된 값이 들어오면 `app.json`의 `versionCode`로 폴백합니다.
+
+### 로컬 수동 빌드 · OTA
 
 ```bash
-eas channel:view production
+npm run build:android:prod   # 프로덕션 AAB & APK 생성 및 번들 검증
+npm run build:android:dev    # 개발용 arm64 APK 생성
+npm run ota:prod             # production 채널 OTA 게시
+npm run ota:dev              # development 채널 OTA 게시
 ```
 
-### 러너
+로컬 Android 릴리스 서명 값은 환경변수 또는 gitignore 대상인 `.android-release.env.local`에서 읽습니다.
 
-모든 잡이 self-hosted 러너(macOS ARM64) 하나에서 돕니다. 이 저장소는 private이라
-GitHub-hosted 러너는 분 단위로 과금되고 macOS는 단가가 10배라, iOS 빌드 한 번이
-무료 분을 크게 깎아먹었습니다. 대신 알아둘 점:
+### 필요한 시크릿 / 환경변수
 
-- 러너가 꺼져 있으면 잡은 실패하지 않고 **큐에서 대기**합니다.
-- 러너가 하나뿐이라 잡은 **순차 실행**됩니다.
-- 아티팩트 스토리지는 여전히 GitHub 쿼터를 씁니다 → `retention-days`를 짧게
-  유지합니다.
-
-> 러너가 오프라인일 때는 `runs-on`을 GitHub-hosted로 임시 전환해 둡니다.
-> `ci.yml` 상단 주석의 TEMP 표시를 확인하세요.
-
-### 필요한 시크릿
+**GitHub Actions Secrets**
 
 | 시크릿 | 용도 |
 | --- | --- |
-| `EXPO_TOKEN` | EAS Update 발행 |
-| `SUBMODULE_TOKEN` | 서브모듈(`expo-widgets-glance`) 체크아웃 |
-| `GOOGLE_SERVICES_JSON_BASE` / `GOOGLE_SERVICE_INFO_PLIST_BASE` | Firebase 설정 (base64) |
-| `ANDROID_RELEASE_KEYSTORE_BASE`, `ANDROID_RELEASE_KEY_ALIAS`, `ANDROID_RELEASE_KEY_PASSWORD`, `ANDROID_RELEASE_STORE_PASSWORD` | Android 릴리스 서명 |
-| `IOS_DISTRIBUTION_CERTIFICATE_P`, `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD`, `IOS_PROVISIONING_PROFILE_BASE`, `IOS_CI_KEYCHAIN_PASSWORD` | iOS 수동 서명 |
-| `APP_STORE_CONNECT_API_KEY_BASE`, `APP_STORE_CONNECT_ISSUER_ID` | TestFlight 업로드 · buildNumber 조회 |
-| `MATTERMOST_WEBHOOK` | 배포 결과 알림 |
+| `EXPO_TOKEN` | EAS Update(`ota-dev.yml`, `ota-prod.yml`) 발행 |
 
-`dev-build.yml`(내부 배포용 개발 빌드)이 추가로 쓰는 시크릿:
+**Codemagic 환경변수 그룹**
 
-| 시크릿 | 용도 |
-| --- | --- |
-| `GOOGLE_SERVICES_DEV_JSON_BASE64` / `GOOGLE_SERVICE_INFO_DEV_PLIST_BASE64` | 개발 bundle ID/package용 Firebase 설정 (base64) |
-| `IOS_DEV_PROVISIONING_PROFILE_BASE64` | `com.inuappcenter.unidorm.dev`용 Ad Hoc 프로비저닝 프로파일 (base64) |
-
-Android 키스토어와 iOS distribution 인증서는 운영 릴리스와 동일한 시크릿을
-재사용합니다(위 표).
-
-디코딩된 시크릿 파일과 임시 keychain은 잡 마지막의 `if: always()` 스텝에서
-삭제됩니다.
+| 그룹 | 변수 | 용도 |
+| --- | --- | --- |
+| `ios_signing` | `NODE_AUTH_TOKEN` (또는 `NPM_TOKEN`) | `@inu-appcenter` GitHub Packages 설치 (`read:packages`) |
+| `ios_signing` | `CERTIFICATE_PRIVATE_KEY` | Apple 코드 사이닝 인증서 개인키 |
+| `android_signing` | `GOOGLE_SERVICES_DEV_JSON_BASE64` | 개발용 `google-services-dev.json` (base64) |
+| `android_signing` | `GOOGLE_SERVICES_JSON_BASE64` | 운영용 `google-services.json` (base64) |
+| `android_signing` | `ANDROID_KEYSTORE_BASE64` | `unidorm.jks` 키스토어 (base64) |
+| `android_signing` | `ANDROID_RELEASE_STORE_PASSWORD`, `ANDROID_RELEASE_KEY_ALIAS`, `ANDROID_RELEASE_KEY_PASSWORD` | Android 릴리스 서명 자격증명 |
+| `android_signing` (선택) | `GOOGLE_PLAY_SERVICE_ACCOUNT_CREDENTIALS` | Play `versionCode` 조회 및 `internal` 트랙 자동 제출용 서비스 계정 JSON |
 
 ---
 
